@@ -1,0 +1,12 @@
+import {readFile,writeFile,readdir,mkdir,cp,rm} from 'node:fs/promises';
+await rm('dist',{recursive:true,force:true});await mkdir('dist/server',{recursive:true});await mkdir('dist/.openai',{recursive:true});
+const ext={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',jpg:'image/jpeg',png:'image/png',ico:'image/vnd.microsoft.icon'};
+const assets={};
+for(const f of await readdir('public')){const type=ext[f.split('.').at(-1)];if(type)assets['/'+f]=[type,(await readFile('public/'+f)).toString('base64')];}
+const {providers,plans}=await import('../public/engine.mjs');
+const {articles}=await import('../public/blog-seed.mjs');
+const {facilityDetails}=await import('../public/facility-seed.mjs');
+const src=(await readFile('worker/index.mjs','utf8')).split('\n').filter(x=>!x.startsWith('import ')).join('\n');
+await writeFile('dist/server/index.js','const ASSETS='+JSON.stringify(assets)+', initialProviders='+JSON.stringify(providers)+', initialPlans='+JSON.stringify(plans)+', articles='+JSON.stringify(articles)+', facilityDetails='+JSON.stringify(facilityDetails)+';\n'+src);
+await cp('.openai/hosting.json','dist/.openai/hosting.json').catch(e=>{if(e.code!=='ENOENT')throw e;});
+await cp('drizzle','dist/drizzle',{recursive:true});

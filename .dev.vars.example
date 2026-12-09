@@ -1,0 +1,2 @@
+UNICARE_ADMIN_PASSWORD=replace-with-a-unique-test-password-16-characters-or-more
+UNICARE_TEST_PASSWORD=replace-with-a-different-test-password-16-characters-or-more

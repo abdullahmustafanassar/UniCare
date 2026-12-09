@@ -1,0 +1,296 @@
+import {providers as initialProviders,plans as initialPlans} from '../../public/engine.mjs';
+import {articles} from '../../public/blog-seed.mjs';
+import {facilityDetails} from '../../public/facility-seed.mjs';
+const json=(o,status=200,h={})=>Response.json(o,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff',...h}});
+const list=async (db,kind)=>(await db.prepare('SELECT id,data FROM records WHERE kind=? ORDER BY id').bind(kind).all()).results.map(r=>({...JSON.parse(r.data),id:r.id}));
+const entry=async(db,k,id)=>{const r=await db.prepare('SELECT data FROM records WHERE kind=? AND id=?').bind(k,id).first();return r?{...JSON.parse(r.data),id}:null};
+const save=(db,k,id,data)=>db.prepare('INSERT INTO records(kind,id,data) VALUES (?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').bind(k,id,JSON.stringify(data)).run();
+const clean=(v,n=100)=>typeof v==='string'?v.trim().slice(0,n):'';
+const key=v=>/^[A-Za-z0-9_-]{1,64}$/.test(v??'');
+const bad=(s,c=400)=>{throw Object.assign(new Error(s),{code:c})};
+const enc=new TextEncoder();
+const uid=()=>crypto.randomUUID();
+async function hex(bytes){return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function hash(pass,salt){const k=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(salt),iterations:100000},k,256))}
+async function tokenKey(token){return hex(await crypto.subtle.digest('SHA-256',enc.encode(token)))}
+const safeUser=a=>({id:a.id,username:a.username,role:a.role,display:a.display,lookup:!!a.lookup});
+const cookie=r=>r.headers.get('cookie')?.match(/(?:^|; )uc_session=([A-Za-z0-9-]{36})(?:;|$)/)?.[1];
+async function auth(db,r){const x=cookie(r);if(!x)return null;return db.prepare('SELECT a.* FROM accounts a JOIN sessions s ON s.account_id=a.id WHERE s.token=? AND s.expires>? AND a.active=1').bind(await tokenKey(x),Date.now()).first()}
+const audit=(db,a,event,subject)=>db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').bind(uid(),a.id,event,subject,new Date().toISOString()).run();
+const template={report:'UNICARE FICTIONAL DEMO REPORT\nSample visit entry. No patient information.\n',lab:'UNICARE FICTIONAL DEMO LAB\nSample values: 13.1 and 13.6 g/dL. Not clinical data.\n',credential:'UNICARE FICTIONAL DEMO CREDENTIAL\nSample doctor document. No real credentials.\n'};
+const accounts=[
+ ['demo-admin','admin','UniCare Demo Admin'],
+ ['demo-insurance','insurer','Demo Insurance Reviewer'],
+ ['demo-patient','patient','Demo Patient One'],
+ ['demo-doctor','doctor','Dr. Mara Sample']
+];
+const sessionCookie=(v,age)=>'uc_session='+v+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age='+age;
+const masters=['facility','doctor','insurer','article','page','social'];
+let seeded;
+async function seed(db,env){
+ if(await entry(db,'internal','seed-v2'))return;
+ const a=initialProviders.map((p,i)=>({id:p.id,kind:'facility',data:{...p,...facilityDetails[p.id],active:true}}));
+ const docs=a.flatMap(({id,data},i)=>[0,1].map((k)=>({id:'DR'+(2*i+k+1),kind:'doctor',data:{display:i===0&&k===0?'Dr. Mara Sample':'Dr. '+['Samir','Rana','Nadia','Adam','Maya','Nour','Karim','Salma','Youssef','Mariam'][i]+' '+(k?'Cedar':'Reed'),facility:id,specialty:data.specialty,bio:'Fictional clinician profile for the UniCare demo.',active:true,account:i===0&&k===0?'demo-doctor':''}})));
+ const insurers=initialPlans.map((plan,i)=>({id:String(i),kind:'insurer',data:{name:['Blue Nile Demo Insurance','Golden Delta Demo Assurance','Family Bridge Demo Health'][i],plan,active:true}}));
+ const pages=[['home','Find care. Know your coverage.','Search hospitals, clinics and doctors, then review your insurance before booking.'],['about','About UniCare','UniCare is a concept for connecting provider discovery, insurance and patient records across Egypt. This private site uses fictional data only.'],['contact','Contact UniCare','Select a sample topic to test the Contact Us workflow. Do not send real personal or medical information.']];
+ const keys=[...a,...docs,...insurers,...articles.map((x,i)=>({id:'A'+String(i+1).padStart(2,'0'),kind:'article',data:{...x,active:true}})),...pages.map(([id,title,body])=>({id,kind:'page',data:{title,body,active:true}}))];
+ for(let i=0;i<keys.length;i+=35)await db.batch(keys.slice(i,i+35).map(x=>db.prepare('INSERT OR IGNORE INTO records VALUES (?,?,?)').bind(x.kind,x.id,JSON.stringify(x.data))));
+ for(const [id,role,display] of accounts){const pw=role==='admin'?env.UNICARE_ADMIN_PASSWORD:env.UNICARE_TEST_PASSWORD;if(typeof pw!=='string'||pw.length<16)continue;const salt=uid();await db.prepare('INSERT OR IGNORE INTO accounts(id,username,role,display,salt,secret,lookup) VALUES (?,?,?,?,?,?,?)').bind(id,id,role,display,salt,await hash(pw,salt),id==='demo-patient'?1:0).run()}
+ const first=Date.now()+86400000;
+ const batch=[];
+ for(const d of docs)for(let day=0;day<4;day++)for(const y of ['09:00','10:30','13:00']){
+ const date=new Date(first+day*86400000).toISOString().slice(0,10);batch.push(db.prepare('INSERT OR IGNORE INTO slots VALUES (?,?,?,?)').bind(d.id+'_'+date+'_'+y,d.id,date,y));}
+ for(let i=0;i<batch.length;i+=45)await db.batch(batch.slice(i,i+45));
+ await db.prepare('INSERT OR IGNORE INTO documents VALUES (?,?,?,?,?,?)').bind('seed-doc','demo-patient','report','Sample Visit Report',template.report,new Date().toISOString()).run();
+ await save(db,'internal','seed-v2',{finished:true});
+}
+export function quote(f,insurer,p){
+ const fee=Number(f.fee);if(!Number.isFinite(fee)||fee<0)return null;
+ if(!insurer)return {status:'Self-pay',base:fee,extra:0,patient:fee,plan:'Self-pay',approval:'Not required'};
+ const match=Array.isArray(f.net)&&f.net.includes(Number(insurer.id));
+ if(!match)return {status:'Out of network',base:fee,extra:120,patient:fee+120,plan:insurer.plan,approval:'Not applicable'};
+ const part=Math.round(fee*.2);
+ return {status:f.prior?'Preauthorization required':'In network',base:fee,extra:0,patient:part,plan:insurer.plan,approval:f.prior?'Pending':'Not required'};
+}
+const rowJSON=x=>({...JSON.parse(x.data),coverageStatus:JSON.parse(x.data).status,id:x.id,status:x.state});
+const PAGE_META={
+ '/':['Find care. Know your coverage.','Explore hospital and clinic listings, appointment booking, medical insurance and personal health records in the private UniCare Egypt demo.'],
+ '/about':['About UniCare','Learn how UniCare brings provider search, insurance navigation, appointment booking and personal health records together in Egypt.'],
+ '/contact':['Contact Us','Contact the UniCare team or try the sample enquiry workflow. Please do not send private or medical information.'],
+ '/directory':['Provider Directory','Search the UniCare demo directory by facility, doctor, governorate or specialty. All entries are fictional.'],
+ '/hospitals':['Hospitals','Browse fictional Egyptian hospitals, explore their facilities and see sample doctors and booking calendars.'],
+ '/clinics':['Clinics','Explore fictional clinics in Egypt by region and specialty, view doctors and choose an available sample appointment.'],
+ '/insurance':['Medical Insurance','Browse sample insurers and plans, check eligibility, and understand the difference between in-network and out-of-network fees.'],
+ '/blog':['Medical Blog','Explore sourced patient education articles on appointments, insurance literacy, health records and navigating care.'],
+ '/bookings':['My Reservations','Sign in to your private UniCare demo account to track sample reservations.'],
+ '/profile':['My Profile','Sign in to view your private UniCare demo profile and sample documents.'],
+ '/health':['My Health Record','Explore sample health record workflows and consent controls. No real records are accepted.'],
+ '/login':['Sign In','Sign in with a fictional test account to try the private UniCare demo.'],
+ '/register':['Create a Demo Account','Register a fictional patient or doctor account. No real names, emails or IDs are needed.'],
+ '/cms':['Admin CMS','Private content administration for the UniCare demo.']
+};
+const SOCIAL_HOSTS={Facebook:['facebook.com','www.facebook.com'],Instagram:['instagram.com','www.instagram.com'],LinkedIn:['linkedin.com','www.linkedin.com'],YouTube:['youtube.com','www.youtube.com'],X:['x.com','www.x.com'],TikTok:['tiktok.com','www.tiktok.com']};
+function socialUrl(network,raw){try{const url=new URL(raw);const ok=Object.hasOwn(SOCIAL_HOSTS,network)&&SOCIAL_HOSTS[network].includes(url.hostname)&&url.protocol==='https:'&&!url.port&&!url.username&&!url.password&&url.pathname.split('/').some(Boolean);return ok?url.href:null}catch{return null}}
+const escapeHTML=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const from64=a=>Uint8Array.from(atob(a),c=>c.charCodeAt(0));
+const HTML_HEADERS={'content-type':'text/html; charset=utf-8','x-robots-tag':'noindex, nofollow','cache-control':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"};
+async function sitePage(u,env){
+ const raw=u.pathname;
+ if(raw==='/robots.txt')return new Response('User-agent: *\nDisallow: /\n',{headers:{'content-type':'text/plain; charset=utf-8','x-robots-tag':'noindex'}});
+ if(raw!=='/index.html'&&ASSETS[raw]){
+  const [type,a]=ASSETS[raw];
+  return new Response(from64(a),{headers:{'content-type':type,'cache-control':raw.startsWith('/favicon')||raw==='/apple-touch-icon.png'?'public, max-age=3600':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
+ }
+ const path=raw==='/index.html'?'/':raw.replace(/\/$/,'')||'/';
+ const found=path.match(/^\/(facility|doctor|article)\/([A-Za-z0-9_-]{1,64})$/);
+ if(!found&&!Object.hasOwn(PAGE_META,path))return new Response('Page not found.',{status:404,headers:{'x-robots-tag':'noindex'}});
+ const db=env.DB,origin=u.origin,canonical=origin+path,ogType=found?.[1]==='article'?'article':'website';
+ let [heading,description]=PAGE_META[path]??['UniCare directory listing','Explore fictional provider details and patient resources.'];
+ let status=200,content='',social=[];
+ if(db){
+  try {
+   const query=found?entry(db,found[1],found[2]):['/','/about','/contact'].includes(path)?entry(db,'page',path==='/'?'home':path.slice(1)):Promise.resolve(null);
+   const [current,socialRows]=await Promise.all([query,list(db,'social')]);social=socialRows;
+   if(found&&!current?.active){heading='Page not found';description='This UniCare page or listing is unavailable.';status=404}
+   else if(current?.active){
+    heading=current.title||current.name||current.display||heading;
+    description=current.summary||current.description||current.bio||current.body||description;
+    if(found?.[1]==='article')content='<section class="shell section"><article class="panel form-box">'+String(current.body??'').split(/\n+/).filter(Boolean).map(x=>'<p>'+escapeHTML(x)+'</p>').join('')+'</article></section>';
+   }
+  }catch(e){console.error('Public page metadata lookup failed',e.message);}
+ }
+ if(!content&&status===200&&['/','/directory','/hospitals','/clinics','/blog'].includes(path)){
+   const entries=path==='/blog'?articles.slice(0,8).map((a,i)=>['/article/A'+String(i+1).padStart(2,'0'),a.title]):path==='/hospitals'||path==='/clinics'||path==='/directory'?initialProviders.filter(p=>path==='/directory'||p.type===(path==='/hospitals'?'Hospital':'Clinic')).slice(0,8).map(p=>['/facility/'+p.id,p.name]):[['/hospitals','Hospitals'],['/clinics','Clinics'],['/insurance','Medical Insurance'],['/blog','Medical Blog']];
+   content='<section class="shell section"><ul class="server-links">'+entries.map(([url,label])=>'<li><a href="'+escapeHTML(url)+'">'+escapeHTML(label)+'</a></li>').join('')+'</ul></section>';
+ }
+ const links=social.filter(x=>x.active&&socialUrl(x.network,x.url)).map(x=>'<a href="'+escapeHTML(socialUrl(x.network,x.url))+'" target="_blank" rel="noopener noreferrer">'+escapeHTML(x.network)+'</a>').join('');
+ const values={TITLE:escapeHTML(heading+' | UniCare Egypt'),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:links?'<div class="footer-social-links">'+links+'</div>':'<p>Official profiles will be listed here when available.</p>',YEAR:new Date().getUTCFullYear()};
+ const html=new TextDecoder().decode(from64(ASSETS['/index.html'][1])).replace(/%%([A-Z_]+)%%/g,(_,k)=>values[k]??'');
+ return new Response(html,{status,headers:HTML_HEADERS});
+}
+
+export default {async fetch(req,env){
+ const u=new URL(req.url), path=u.pathname,m=req.method;
+ if(!path.startsWith('/api/')){return sitePage(u,env);}
+ try{
+  if(!env.DB)return json({error:'Database binding is unavailable.'},503);
+  if(!['GET','POST'].includes(m))bad('Method not allowed.',405);
+  if(m==='POST'&&req.headers.get('origin')&&req.headers.get('origin')!==u.origin)bad('Cross-site request rejected.',403);
+  if(Number(req.headers.get('content-length')??'0')>24000)bad('Request is too large.',413);
+  const db=env.DB;
+  if(!seeded)seeded=seed(db,env).catch(e=>{seeded=null;throw e});await seeded;
+  const a=await auth(db,req);
+  const require=(...roles)=>{if(!a)bad('Sign in with a demo account first.',401);if(!roles.includes(a.role))bad('This action needs a different demo role.',403);return a;};
+  const body=()=>req.json().catch(()=>bad('Invalid request.'));
+  const setSession=async r=>{const tok=uid();await db.prepare('INSERT INTO sessions VALUES (?,?,?)').bind(await tokenKey(tok),r.id,Date.now()+4*3600000).run();return json({user:safeUser(r)},200,{'set-cookie':sessionCookie(tok,14400)})};
+  if(path==='/api/session'&&m==='GET')return json({user:a?safeUser(a):null});
+  if(path==='/api/logout'&&m==='POST'){if(cookie(req))await db.prepare('DELETE FROM sessions WHERE token=?').bind(await tokenKey(cookie(req))).run();return json({ok:true},200,{'set-cookie':sessionCookie('',0)});}
+  if(path==='/api/login'&&m==='POST'){
+   const b=await body(),username=clean(b.username,48).toLowerCase(),pw=clean(b.password,100);
+   const r=await db.prepare('SELECT * FROM accounts WHERE username=? AND active=1').bind(username).first();
+   if(!r||await hash(pw,r.salt)!==r.secret)bad('Demo username or password is incorrect.',401);
+   return setSession(r);
+  }
+  if(path==='/api/register'&&m==='POST'){
+   const b=await body(),name=clean(b.username,45).toLowerCase(),password=typeof b.password==='string'&&b.password.length<=100?b.password:'';
+   if(!/^demo-[a-z][a-z0-9-]{2,30}$/.test(name)||!['patient','doctor'].includes(b.role))bad('Use a new demo- alias and select patient or doctor.');
+   if(password.length<16)bad('Choose a unique demo password with at least 16 characters.');
+   const exists=await db.prepare('SELECT id FROM accounts WHERE username=?').bind(name).first();if(exists)bad('That demo alias is already registered.',409);
+   const salt=uid(),r={id:name,username:name,role:b.role,display:'Sample '+b.role+' '+name.slice(5)};
+   await db.prepare('INSERT INTO accounts(id,username,role,display,salt,secret) VALUES (?,?,?,?,?,?)').bind(r.id,name,b.role,r.display,salt,await hash(password,salt)).run();
+   return setSession(r);
+  }
+  if(path==='/api/catalog'&&m==='GET'){
+   const [facilities,doctors,insurers,pages,blog]=await Promise.all(['facility','doctor','insurer','page','article'].map(k=>list(db,k)));
+   return json({facilities:facilities.filter(x=>x.active),doctors:doctors.filter(x=>x.active).map(({account,...d})=>d),insurers:insurers.filter(x=>x.active),pages:pages.filter(x=>x.active),articles:blog.filter(x=>x.active).map(({body,...x})=>x)});
+  }
+  if(path==='/api/article'&&m==='GET'){const r=await entry(db,'article',u.searchParams.get('id'));if(!r?.active)bad('Article not found.',404);return json(r);}
+  if(path==='/api/availability'&&m==='GET'){
+   const d=await entry(db,'doctor',u.searchParams.get('doctor'));if(!d?.active)bad('Doctor unavailable.',404);
+   const rr=await db.prepare("SELECT id,date,time FROM slots WHERE doctor=? AND date>=? AND NOT EXISTS(SELECT 1 FROM bookings WHERE slot=slots.id AND state<>'Cancelled') ORDER BY date,time LIMIT 120").bind(d.id,new Date().toISOString().slice(0,10)).all();return json({slots:rr.results});
+  }
+  if(path==='/api/quote'&&m==='POST'){
+   const b=await body(),f=await entry(db,'facility',b.facility),i=b.plan==='self'?null:await entry(db,'insurer',b.plan);
+   if(!f?.active||(b.plan!=='self'&&!i?.active))bad('Pick a listed facility and plan.');return json(quote(f,i));
+  }
+  if(path==='/api/reserve'&&m==='POST'){
+   require('patient');const b=await body();
+   const s=await db.prepare('SELECT * FROM slots WHERE id=? AND date>=?').bind(b.slot,new Date().toISOString().slice(0,10)).first();
+   if(!s)bad('Select an available appointment.');
+   const d=await entry(db,'doctor',s.doctor),f=d?await entry(db,'facility',d.facility):null,i=b.plan==='self'?null:await entry(db,'insurer',b.plan);
+   if(!d?.active||!f?.active||(b.plan!=='self'&&!i?.active))bad('Pick a listed plan and provider.');
+   const q=quote(f,i);if(q.extra&&!b.acceptExtra)bad('Accept the displayed extra charge to continue.');
+   const keyid=uid(),data={patient:a.id,doctor:d.id,doctorName:d.display,facility:f.id,facilityName:f.name,date:s.date,time:s.time,claim:'Not submitted',...q};
+   const row=await db.prepare("INSERT OR IGNORE INTO bookings VALUES (?,?,?,'Confirmed',?)").bind(keyid,a.id,s.id,JSON.stringify(data)).run();
+   if(row.meta.changes!==1)bad('That slot was just taken. Choose another.',409);
+   await audit(db,a,'booked',keyid);return json({id:keyid,...data,status:'Confirmed'},201);
+  }
+  if(path==='/api/bookings'&&m==='GET'){
+   require('patient','doctor','admin','insurer');let rr;
+   if(a.role==='patient')rr=await db.prepare('SELECT * FROM bookings WHERE patient=? ORDER BY rowid DESC').bind(a.id).all();
+   else if(a.role==='doctor'){
+    const ds=(await list(db,'doctor')).filter(q=>q.account===a.id);const all=(await db.prepare('SELECT * FROM bookings ORDER BY rowid DESC LIMIT 150').all()).results;
+    rr={results:all.filter(x=>ds.some(d=>d.id===JSON.parse(x.data).doctor))};
+   }else rr=await db.prepare('SELECT * FROM bookings ORDER BY rowid DESC LIMIT 150').all();
+   return json({bookings:rr.results.map(rowJSON)});
+  }
+  if(path==='/api/booking-action'&&m==='POST'){
+   require('patient','doctor','insurer','admin');const b=await body(),r=await db.prepare('SELECT * FROM bookings WHERE id=?').bind(b.id).first();if(!r)bad('Booking not found.',404);
+   const p=JSON.parse(r.data);let status=r.state;
+   if(a.role==='patient'&&r.patient===a.id&&b.action==='cancel'&&status==='Confirmed'){status='Cancelled';if(p.approval==='Pending')p.approval='Closed';}
+   else if(a.role==='insurer'&&status==='Confirmed'&&p.approval==='Pending'&&['approve','deny'].includes(b.action)){p.approval=b.action==='approve'?'Approved':'Denied';}
+   else if(a.role==='doctor'&&['attend','claim'].includes(b.action)){
+    const d=await entry(db,'doctor',p.doctor);if(d?.account!==a.id)bad('This booking belongs to another doctor.',403);
+    if(b.action==='attend'&&status==='Confirmed'&&['Approved','Not required','Not applicable'].includes(p.approval))status='Attended';
+    else if(b.action==='claim'&&status==='Attended'&&p.claim==='Not submitted'&&p.status!=='Self-pay'&&p.status!=='Out of network')p.claim='Submitted';
+    else bad('Action is not available at this stage.');
+   }else if(a.role==='insurer'&&b.action==='settle'&&p.claim==='Submitted')p.claim='Paid (demo)';
+   else bad('Action is not available at this stage.',403);
+   const q=await db.prepare('UPDATE bookings SET state=?,data=? WHERE id=? AND state=? AND data=?').bind(status,JSON.stringify(p),b.id,r.state,r.data).run();
+   if(!q.meta.changes)bad('Booking changed. Refresh and retry.',409);await audit(db,a,b.action,b.id);return json({ok:true});
+  }
+  if(path==='/api/profile'&&m==='GET'){
+   require('patient','doctor','admin','insurer');const d=await db.prepare('SELECT id,name,template,created FROM documents WHERE account=? ORDER BY created DESC').bind(a.id).all();
+   const doctors=a.role==='doctor'?(await list(db,'doctor')).filter(x=>x.account===a.id):[];
+   return json({user:safeUser(a),documents:d.results,doctors,syntheticId:a.id==='demo-patient'?'UC-DEMO-0001':null});
+  }
+  if(path==='/api/consent'&&m==='POST'){require('patient');const b=await body();await db.prepare('UPDATE accounts SET lookup=? WHERE id=?').bind(b.allow===true?1:0,a.id).run();await audit(db,a,'lookup consent changed',a.id);return json({ok:true});}
+  if(path==='/api/lookup'&&m==='POST'){
+   require('insurer','admin');const b=await body();
+   if(b.id!=='UC-DEMO-0001')bad('Only the fictional identifier UC-DEMO-0001 is accepted. Never enter a real national ID.');
+   await audit(db,a,'sample ID lookup','demo-patient');
+   const p=await db.prepare("SELECT id,display,lookup FROM accounts WHERE id='demo-patient' AND role='patient' AND active=1").first();
+   if(!p?.lookup)bad('This sample patient has not granted lookup consent.',403);
+   return json({name:p.display,reference:'UC-DEMO-0001',plan:'Sample Gold',status:'Active (fictional)',note:'Private reports and documents are excluded from lookup.'});
+  }
+  if(path==='/api/template'&&m==='GET'){const k=u.searchParams.get('kind');if(!Object.hasOwn(template,k))bad('Template not found.',404);return new Response(template[k],{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="unicare-demo-'+k+'.txt"','x-content-type-options':'nosniff'}});}
+  if(path==='/api/upload'&&m==='POST'){
+   require('patient','doctor');const f=await req.formData().catch(()=>bad('Use the sample upload form.'));
+   const k=f.get('kind'),file=f.get('file');
+   if(!Object.hasOwn(template,k)||!(file instanceof File)||file.size>200||await file.text()!==template[k])bad('Only an unchanged UniCare sample file is accepted; no real documents.');
+   const id=uid();await db.prepare('INSERT INTO documents VALUES (?,?,?,?,?,?)').bind(id,a.id,k,'UniCare sample '+k,template[k],new Date().toISOString()).run();
+   await audit(db,a,'uploaded demo template',id);return json({ok:true,id},201);
+  }
+  if(path==='/api/document'&&m==='GET'){require('patient','doctor');const g=await db.prepare('SELECT name,content FROM documents WHERE id=? AND account=?').bind(u.searchParams.get('id'),a.id).first();if(!g)bad('Document not found.',404);return json(g);}
+  if(path==='/api/slot'&&m==='POST'){
+   require('doctor');const b=await body(),d=await entry(db,'doctor',b.doctor);
+   if(!d?.active||d.account!==a.id)bad('No access to that doctor calendar.',403);
+   const date=clean(b.date,10),time=clean(b.time,5);
+   if(!/^\d{4}-\d\d-\d\d$/.test(date)||date<new Date().toISOString().slice(0,10)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))bad('Choose a valid future date and time.');
+   await db.prepare('INSERT OR IGNORE INTO slots VALUES (?,?,?,?)').bind(d.id+'_'+date+'_'+time,d.id,date,time).run();return json({ok:true});
+  }
+  if(path==='/api/health'&&m==='GET'){
+   require('patient','doctor');
+   if(a.role==='doctor'){
+    if(a.id!=='demo-doctor')return json({shared:[]});
+    const share=await entry(db,'share','demo-patient-to-demo-doctor');
+    if(!share?.allowed)return json({shared:[]});
+    const rr=await db.prepare("SELECT id,name,template,created FROM documents WHERE account='demo-patient' ORDER BY created DESC").all();
+    return json({shared:rr.results});
+   }
+   const docs=await db.prepare("SELECT id,name,template,content,created FROM documents WHERE account=? ORDER BY created DESC").bind(a.id).all();
+   const share=a.id==='demo-patient'?await entry(db,'share','demo-patient-to-demo-doctor'):null;
+   return json({docs:docs.results.map(({content,...d})=>d),sharing:!!share?.allowed,canShare:a.id==='demo-patient'});
+  }
+  if(path==='/api/health'&&m==='POST'){
+   require('patient','doctor');const b=await body();
+   if(b.action==='share'){
+    if(a.id!=='demo-patient')bad('Use the seeded patient account to try record sharing.',403);
+    await save(db,'share','demo-patient-to-demo-doctor',{allowed:b.allow===true});
+    await audit(db,a,b.allow?'granted record access':'revoked record access','demo-doctor');
+    return json({ok:true});
+   }
+   if(b.action==='emergency'){
+    if(a.role!=='patient')bad('Switch to a patient test account.',403);
+    await audit(db,a,'opened fictional emergency summary',a.id);
+    return json({name:a.display,summary:'No real allergies, treatments or emergency contacts are present. This fictional emergency access was audited.'});
+   }
+   const doc=await db.prepare('SELECT id,name,template,content FROM documents WHERE id=?').bind(b.id).first();
+   const owned=doc?await db.prepare('SELECT account FROM documents WHERE id=?').bind(doc.id).first():null;
+   const shared=a.id==='demo-doctor'&&owned?.account==='demo-patient'&&(await entry(db,'share','demo-patient-to-demo-doctor'))?.allowed;
+   if(!doc||(!shared&&owned?.account!==a.id))bad('Sample document not available to this account.',404);
+   if(b.action==='view'){await audit(db,a,'read sample shared document',doc.id);return json({name:doc.name,content:doc.content});}
+   if(b.action==='extract'){
+    if(shared)bad('Document processing is reserved for its owner in this demo.',403);
+    const extraction={name:doc.name,template:doc.template,source:doc.id,content:doc.content,method:'Deterministic parsing of the approved text template (not live OCR).'};
+    await save(db,'extraction',doc.id,extraction);await audit(db,a,'processed sample template',doc.id);return json(extraction);
+   }
+   if(b.action==='answer'){
+    const lab=doc.template==='lab';
+    return json({answer:lab?'This fictional report contains two sample values: 13.1 and 13.6 g/dL. It does not provide a clinical interpretation.':doc.template==='report'?'This is a sample visit note. No diagnosis or assessment is included.':'This is a fictional credential template, not evidence of a real medical license.',name:doc.name,id:doc.id,page:1,values:lab?[13.1,13.6]:null});
+   }
+   bad('Select a supported sample record action.');
+  }
+  if(path==='/api/contact'&&m==='POST'){
+   const b=await body();if(!['Directory feedback','Demo access','Partnership enquiry'].includes(b.topic))bad('Choose a sample topic.');
+   const id=uid();await save(db,'contact',id,{topic:b.topic,created:new Date().toISOString(),status:'New sample request'});return json({reference:id.slice(0,8),ok:true},201);
+  }
+  if(path==='/api/cms'&&m==='GET'){
+   require('admin');const kind=u.searchParams.get('kind');
+   if(kind==='account'){const rr=await db.prepare('SELECT id,username,display,role,active FROM accounts ORDER BY id').all();return json({rows:rr.results});}
+   if(kind==='audit'){const rr=await db.prepare('SELECT actor,event,subject,created FROM audit ORDER BY created DESC LIMIT 40').all();return json({rows:rr.results});}
+   if(![...masters,'contact'].includes(kind))bad('Invalid CMS category.');
+   return json({rows:await list(db,kind)});
+  }
+  if(path==='/api/cms'&&m==='POST'){
+   require('admin');const b=await body(),kind=b.kind,id=clean(b.id,64);if(!key(id))bad('Use an alphanumeric or hyphenated ID.');
+   if(kind==='account'){if(id===a.id)bad('You cannot change your own admin account here.');const n=await db.prepare("UPDATE accounts SET active=? WHERE id=? AND role<>'admin'").bind(b.active?1:0,id).run();if(!n.meta.changes)bad('No editable account with that ID.',404);await audit(db,a,'changed demo account status',id);return json({ok:true,id});}
+   if(!masters.includes(kind))bad('Invalid CMS category.');
+   const prev=await entry(db,kind,id),src=b.fields??{};let data;
+   if(kind==='facility'){
+    if(!['Hospital','Clinic','Laboratory'].includes(src.type))bad('Choose a facility type.');
+    data={...prev,name:clean(src.name,85),ar:clean(src.name,85),type:src.type,region:clean(src.region,40),specialty:clean(src.specialty,45),fee:Math.max(0,Math.min(10000,Number(src.fee)||0)),description:clean(src.description,300),district:clean(src.district,80),hours:clean(src.hours,75),net:String(src.net??'').split(',').filter(x=>/^[012]$/.test(x.trim())).map(Number),prior:src.prior===true,services:prev?.services??[],gallery:prev?.gallery??[]};
+   }else if(kind==='doctor'){
+    const fac=await entry(db,'facility',src.facility);if(!fac)bad('Facility ID does not exist.');
+    if(src.account&&!await db.prepare("SELECT id FROM accounts WHERE id=? AND role='doctor' AND active=1").bind(src.account).first())bad('Doctor account does not exist.');
+    data={display:clean(src.display,75),facility:fac.id,specialty:clean(src.specialty,60),bio:clean(src.bio,350),account:clean(src.account,48)};
+   }else if(kind==='insurer'){if(!['0','1','2'].includes(id))bad('Use one of the three sample plan IDs, 0, 1, or 2.');data={name:clean(src.name,85),plan:clean(src.plan,45)};}
+   else if(kind==='article'){const link=clean(src.source,350);if(link&&!/^https:\/\/[^\s]+$/i.test(link))bad('Use an HTTPS source link.');data={title:clean(src.title,130),category:clean(src.category,60),summary:clean(src.summary,300),body:clean(src.body,3500),source:link};}
+   else if(kind==='social'){const name=clean(src.network,30),url=src.url?socialUrl(name,clean(src.url,350)):null;if(!Object.hasOwn(SOCIAL_HOSTS,name)||(!url&&b.active))bad('Enter the HTTPS URL of the official profile on the selected platform.');data={name,network:name,url:url??''};}
+   else data={title:clean(src.title,120),body:clean(src.body,2500)};
+   if(!['name','display','title'].some(k=>data[k]))bad('A name or title is required.');
+   await save(db,kind,id,{...data,active:b.active===true});await audit(db,a,'saved '+kind,id);return json({ok:true,id});
+  }
+  return json({error:'Not found.'},404);
+ }catch(e){if(!e.code)console.error('UniCare request failed',e?.stack??e?.message);return json({error:e.code?e.message:'The demo database request failed.'},e.code??500);}
+}};

@@ -1,0 +1,9 @@
+{
+  "name": "unicare-demo",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2026-12-09",
+  "build": {"command": "node worker/build.mjs"},
+  "d1_databases": [
+    {"binding": "DB", "database_name": "unicare-demo", "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID", "migrations_dir": "drizzle"}
+  ]
+}
