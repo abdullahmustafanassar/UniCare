@@ -53,7 +53,7 @@
 .neural-links,.neural-signals{fill:none;stroke:currentColor;stroke-linecap:round}
 .neural-links{stroke-opacity:.26;stroke-width:1}
 .neural-backdrop--hub .neural-links{stroke-opacity:.21}
-.neural-signals{stroke:#2989bc;stroke-width:2.1;stroke-dasharray:12 100;stroke-dashoffset:22;opacity:0}
+.neural-signals{stroke:#2989bc;stroke-width:2.1;stroke-dasharray:12 100;stroke-dashoffset:22}
 .neural-signals path:nth-child(2n){animation-delay:.28s}
 .neural-signals path:nth-child(3n){animation-delay:.56s}
 .neural-signals path{animation:neural-signal 4s cubic-bezier(.3,.15,.55,1) both}

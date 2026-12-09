@@ -15,13 +15,26 @@
       "destination": "/api/unicare?__uc_path=/"
     },
     {
-      "source": "/((?!api/unicare(?:/|$)|icu-hero\\.mp4$).*)",
+      "source": "/((?!api/unicare(?:/|$)|icu-hero(?:-uhd)?\\.mp4$).*)",
       "destination": "/api/unicare?__uc_path=/$1"
     }
   ],
   "headers": [
     {
       "source": "/icu-hero.mp4",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        }
+      ]
+    },
+    {
+      "source": "/icu-hero-uhd.mp4",
       "headers": [
         {
           "key": "Cache-Control",
