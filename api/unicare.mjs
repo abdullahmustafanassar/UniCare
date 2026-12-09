@@ -3,10 +3,10 @@ import {join} from 'node:path';
 import worker, {previewCatalog} from '../worker/index.mjs';
 import {hostedDatabase} from '../worker/turso.mjs';
 
-const types = {html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',jpg:'image/jpeg',png:'image/png',ico:'image/vnd.microsoft.icon'};
+const types = {html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',jpg:'image/jpeg',png:'image/png',ico:'image/vnd.microsoft.icon',svg:'image/svg+xml'};
 const root = process.cwd();
 const ASSETS = {};
-for (const f of readdirSync(join(root, 'public'))) {
+for (const f of readdirSync(join(root, 'public'), {recursive:true})) {
   const type = types[f.split('.').at(-1)];
   if (type) ASSETS['/' + f] = [type,readFileSync(join(root, 'public', f)).toString('base64')];
 }

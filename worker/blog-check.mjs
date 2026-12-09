@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFile} from 'node:fs/promises';
+import {articles} from '../public/blog-seed.mjs';
+import {handle} from '../api/unicare.mjs';
+import worker from '../dist/server/index.js';
+
+assert.equal(articles.length,50);
+assert.equal(new Set(articles.map(a=>a.title)).size,50);
+assert.equal(new Set(articles.map(a=>a.image)).size,50);
+const sourceBodies=new Set();
+for(let i=0;i<articles.length;i++){
+ const a=articles[i];
+ assert.ok(a.image.startsWith('/blog-images/A')&&a.imageAlt?.length>18&&a.reviewedAt==='2026-12-09');
+ assert.ok(a.body.split(/\n+/).filter(Boolean).length>=3,a.title);
+ assert.ok(a.body.trim().split(/\s+/).length>=85,a.title);
+ assert.equal(new URL(a.source).protocol,'https:');
+ assert.ok(!sourceBodies.has(a.body));sourceBodies.add(a.body);
+ const actual=await handle(new Request('https://demo.example'+a.image));
+ assert.equal(actual.status,200,a.image);
+ assert.match(actual.headers.get('content-type'),/^image\/svg\+xml/);
+ const svg=await actual.text();
+ assert.match(svg,/<svg/);assert.doesNotMatch(svg,/<script|<foreignObject|\son\w+=/i);
+ const id='A'+String(i+1).padStart(2,'0');
+ const readOnly=await handle(new Request('https://demo.example/api/article?id='+id));
+ assert.equal((await readOnly.json()).image,a.image);
+}
+const seed=JSON.parse(await readFile('worker/fixtures/legacy-blog.json','utf8'));
+const conn=new DatabaseSync(':memory:');conn.exec(await readFile('drizzle/0000_unicare.sql','utf8'));
+const insert=conn.prepare('INSERT INTO records VALUES(?,?,?)');
+insert.run('internal','seed-v2',JSON.stringify({finished:true}));
+insert.run('article','A01',JSON.stringify({...seed[0],active:false}));
+insert.run('article','A02',JSON.stringify({...seed[1],title:'This is a CMS edit',active:true}));
+const stmt=(sql,params=[])=>({bind:(...args)=>stmt(sql,args),async all(){return {results:conn.prepare(sql).all(...params)}},async first(){return conn.prepare(sql).get(...params)??null},async run(){return {meta:conn.prepare(sql).run(...params)}}});
+const database={DB:{prepare:stmt,async batch(b){return Promise.all(b.map(s=>s.run()))}}};
+const result=await worker.fetch(new Request('https://demo.example/api/catalog'),database);
+assert.equal(result.status,200);
+const current=JSON.parse(conn.prepare("SELECT data FROM records WHERE id='A01'").get().data);
+assert.equal(current.title,articles[0].title);
+assert.equal(current.active,false);
+assert.equal(current.image,articles[0].image);
+assert.equal(JSON.parse(conn.prepare("SELECT data FROM records WHERE id='A02'").get().data).title,'This is a CMS edit');
+console.log('Verified 50 unique illustrations and sources, read-only views, and protection of existing CMS edits.');

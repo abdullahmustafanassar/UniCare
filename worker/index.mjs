@@ -1,5 +1,6 @@
 import {providers as initialProviders,plans as initialPlans} from '../public/engine.mjs';
 import {articles} from '../public/blog-seed.mjs';
+import {legacy} from './blog-legacy.mjs';
 import {facilityDetails} from '../public/facility-seed.mjs';
 const json=(o,status=200,h={})=>Response.json(o,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff',...h}});
 const list=async (db,kind)=>(await db.prepare('SELECT id,data FROM records WHERE kind=? ORDER BY id').bind(kind).all()).results.map(r=>({...JSON.parse(r.data),id:r.id}));
@@ -38,8 +39,27 @@ export function previewCatalog(withBodies=false){
  const {a,docs,insurers,pages}=catalogSeed();
  return {facilities:a.map(x=>({...x.data,id:x.id})),doctors:docs.map(x=>{const {account,...clean}=x.data;return {...clean,id:x.id}}),insurers:insurers.map(x=>({...x.data,id:x.id})),pages:pages.map(([id,title,body])=>({id,title,body,active:true})),articles:articles.map(({body,...a},i)=>({...a,...(withBodies?{body}:{}),id:'A'+String(i+1).padStart(2,'0')}))};
 }
+const idForArticle = i => 'A'+String(i+1).padStart(2,'0');
+const editorialMarker = 'blog-review-2026-12-09';
+async function stockArticle(id,row){
+ const old=legacy[id];
+ if(!old)return false;
+ return await tokenKey(JSON.stringify([row.title,row.category,row.summary,row.body,row.source]))===old;
+}
+async function refreshEditorial(db){
+ if(await entry(db,'internal',editorialMarker))return;
+ const rows=(await db.prepare("SELECT id,data FROM records WHERE kind='article'").all()).results;
+ const updates=(await Promise.all(rows.map(async r=>{
+  const current=JSON.parse(r.data),next=articles[Number(r.id.slice(1))-1];
+  if(!next||!await stockArticle(r.id,current))return null;
+  return db.prepare("UPDATE records SET data=? WHERE kind='article' AND id=? AND data=?")
+   .bind(JSON.stringify({...current,...next}),r.id,r.data);
+ }))).filter(Boolean);
+ for(let i=0;i<updates.length;i+=25)await db.batch(updates.slice(i,i+25));
+ await save(db,'internal',editorialMarker,{date:'2026-12-09'});
+}
 async function seed(db,env){
- if(await entry(db,'internal','seed-v2'))return;
+ if(await entry(db,'internal','seed-v2')){await refreshEditorial(db);return;}
  const {a,docs,insurers,pages}=catalogSeed();
  const keys=[...a,...docs,...insurers,...articles.map((x,i)=>({id:'A'+String(i+1).padStart(2,'0'),kind:'article',data:{...x,active:true}})),...pages.map(([id,title,body])=>({id,kind:'page',data:{title,body,active:true}}))];
  for(let i=0;i<keys.length;i+=35)await db.batch(keys.slice(i,i+35).map(x=>db.prepare('INSERT OR IGNORE INTO records VALUES (?,?,?)').bind(x.kind,x.id,JSON.stringify(x.data))));
@@ -51,6 +71,7 @@ async function seed(db,env){
  for(let i=0;i<batch.length;i+=45)await db.batch(batch.slice(i,i+45));
  await db.prepare('INSERT OR IGNORE INTO documents VALUES (?,?,?,?,?,?)').bind('seed-doc','demo-patient','report','Sample Visit Report',template.report,new Date().toISOString()).run();
  await save(db,'internal','seed-v2',{finished:true});
+ await refreshEditorial(db);
 }
 export function quote(f,insurer,p){
  const fee=Number(f.fee);if(!Number.isFinite(fee)||fee<0)return null;
@@ -81,6 +102,12 @@ const SOCIAL_HOSTS={Facebook:['facebook.com','www.facebook.com'],Instagram:['ins
 function socialUrl(network,raw){try{const url=new URL(raw);const ok=Object.hasOwn(SOCIAL_HOSTS,network)&&SOCIAL_HOSTS[network].includes(url.hostname)&&url.protocol==='https:'&&!url.port&&!url.username&&!url.password&&url.pathname.split('/').some(Boolean);return ok?url.href:null}catch{return null}}
 const escapeHTML=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const from64=a=>Uint8Array.from(atob(a),c=>c.charCodeAt(0));
+const articleFigure=a=>/^\/blog-images\/A\d{2}\.svg$/.test(a?.image??'')?'<figure class="article-figure"><img src="'+escapeHTML(a.image)+'" alt="'+escapeHTML(a.imageAlt??'')+'" width="960" height="540"></figure>':'';
+const staticArticle=a=>{
+ const link=/^https:\/\//.test(a.source??'')?'<p><a href="'+escapeHTML(a.source)+'" rel="noopener noreferrer">Read the primary source</a></p>':'';
+ return '<section class="shell section"><article class="panel article-reading">'+articleFigure(a)+String(a.body??'').split(/\n+/).filter(Boolean).map(x=>'<p>'+escapeHTML(x)+'</p>').join('')+link+'</article></section>';
+};
+
 const HTML_HEADERS={'content-type':'text/html; charset=utf-8','x-robots-tag':'noindex, nofollow','cache-control':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"};
 async function sitePage(u,env){
  const assets=env.ASSETS??(typeof ASSETS==='undefined'?{}:ASSETS);
@@ -96,6 +123,11 @@ async function sitePage(u,env){
  const db=env.DB,origin=u.origin,canonical=origin+path,ogType=found?.[1]==='article'?'article':'website';
  let [heading,description]=PAGE_META[path]??['UniCare directory listing','Explore fictional provider details and patient resources.'];
  let status=200,content='',social=[];
+ if(!db&&found?.[1]==='article'){
+  const a=previewCatalog(true).articles.find(x=>x.id===found[2]);
+  if(!a){status=404;heading='Page not found';description='This UniCare article is unavailable.';}
+  else{heading=a.title;description=a.summary;content=staticArticle(a);}
+ }
  if(db){
   try {
    const query=found?entry(db,found[1],found[2]):['/','/about','/contact'].includes(path)?entry(db,'page',path==='/'?'home':path.slice(1)):Promise.resolve(null);
@@ -104,7 +136,7 @@ async function sitePage(u,env){
    else if(current?.active){
     heading=current.title||current.name||current.display||heading;
     description=current.summary||current.description||current.bio||current.body||description;
-    if(found?.[1]==='article')content='<section class="shell section"><article class="panel form-box">'+String(current.body??'').split(/\n+/).filter(Boolean).map(x=>'<p>'+escapeHTML(x)+'</p>').join('')+'</article></section>';
+    if(found?.[1]==='article')content=staticArticle(current);
    }
   }catch(e){console.error('Public page metadata lookup failed',e.message);}
  }
@@ -295,7 +327,7 @@ export default {async fetch(req,env){
     if(src.account&&!await db.prepare("SELECT id FROM accounts WHERE id=? AND role='doctor' AND active=1").bind(src.account).first())bad('Doctor account does not exist.');
     data={display:clean(src.display,75),facility:fac.id,specialty:clean(src.specialty,60),bio:clean(src.bio,350),account:clean(src.account,48)};
    }else if(kind==='insurer'){if(!['0','1','2'].includes(id))bad('Use one of the three sample plan IDs, 0, 1, or 2.');data={name:clean(src.name,85),plan:clean(src.plan,45)};}
-   else if(kind==='article'){const link=clean(src.source,350);if(link&&!/^https:\/\/[^\s]+$/i.test(link))bad('Use an HTTPS source link.');data={title:clean(src.title,130),category:clean(src.category,60),summary:clean(src.summary,300),body:clean(src.body,3500),source:link};}
+   else if(kind==='article'){const link=clean(src.source,350);if(link&&!/^https:\/\/[^\s]+$/i.test(link))bad('Use an HTTPS source link.');data={title:clean(src.title,130),category:clean(src.category,60),summary:clean(src.summary,300),body:clean(src.body,3500),source:link,image:prev?.image,imageAlt:prev?.imageAlt};}
    else if(kind==='social'){const name=clean(src.network,30),url=src.url?socialUrl(name,clean(src.url,350)):null;if(!Object.hasOwn(SOCIAL_HOSTS,name)||(!url&&b.active))bad('Enter the HTTPS URL of the official profile on the selected platform.');data={name,network:name,url:url??''};}
    else data={title:clean(src.title,120),body:clean(src.body,2500)};
    if(!['name','display','title'].some(k=>data[k]))bad('A name or title is required.');
