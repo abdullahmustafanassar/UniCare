@@ -42,3 +42,26 @@
 .hero-video-control{position:absolute;z-index:1;bottom:12px;inset-inline-end:12px;min-height:44px;min-width:70px;padding:6px 12px;background:#102b46ed;border:1px solid #fff8;border-radius:8px;color:white;font-size:.88rem;font-weight:700}
 .hero-video-control[hidden]{display:none}
 @media(max-width:720px){.hero-motion video{inset:0;height:100%;object-position:center 39%;border-radius:14px 14px 0 0}}
+
+/* Decorative neural signals in the homepage hero and care hub. */
+.hero,.care-hub{position:relative;isolation:isolate}
+.care-hub{overflow:hidden}
+.neural-backdrop{position:absolute;inset:0;pointer-events:none;z-index:-1;overflow:hidden;color:#176d99;user-select:none}
+.neural-backdrop svg{position:absolute;display:block;height:auto;overflow:visible}
+.neural-backdrop--hero svg{inset-inline-start:-155px;bottom:-104px;width:clamp(650px,76vw,1060px);transform:rotate(-9deg)}
+.neural-backdrop--hub svg{inset-inline-end:-88px;top:-132px;width:min(680px,76%);transform:rotate(-7deg)}
+.neural-links,.neural-signals{fill:none;stroke:currentColor;stroke-linecap:round}
+.neural-links{stroke-opacity:.26;stroke-width:1}
+.neural-backdrop--hub .neural-links{stroke-opacity:.21}
+.neural-signals{stroke:#2989bc;stroke-width:2.1;stroke-dasharray:12 100;stroke-dashoffset:22;opacity:0}
+.neural-signals path:nth-child(2n){animation-delay:.28s}
+.neural-signals path:nth-child(3n){animation-delay:.56s}
+.neural-signals path{animation:neural-signal 4s cubic-bezier(.3,.15,.55,1) both}
+.neural-nodes{fill:#73bcdf;fill-opacity:.6;stroke:#e5f5ff;stroke-width:.9}
+.neural-nodes circle{transform-box:fill-box;transform-origin:center;animation:neural-node 4s ease-out both}
+.neural-nodes circle:nth-child(3n){animation-delay:.36s}
+.neural-backdrop--hub .neural-nodes{fill-opacity:.48}
+@keyframes neural-signal{0%{stroke-dashoffset:22;opacity:0}25%{opacity:.66}76%{opacity:.45}100%{stroke-dashoffset:-100;opacity:0}}
+@keyframes neural-node{0%,100%{transform:scale(1)}45%{transform:scale(1.48)}}
+@media(max-width:700px){.neural-backdrop--hero svg{inset-inline-start:-140px;bottom:-43px;width:680px}.neural-backdrop--hub svg{inset-inline-end:-140px;top:-96px;width:560px}}
+@media(prefers-reduced-motion:reduce){.neural-signals path,.neural-nodes circle{animation:none}.neural-signals{display:none}}
