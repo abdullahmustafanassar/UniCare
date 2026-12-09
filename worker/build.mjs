@@ -10,3 +10,6 @@ const src=(await readFile('worker/index.mjs','utf8')).split('\n').filter(x=>!x.s
 await writeFile('dist/server/index.js','const ASSETS='+JSON.stringify(assets)+', initialProviders='+JSON.stringify(providers)+', initialPlans='+JSON.stringify(plans)+', articles='+JSON.stringify(articles)+', facilityDetails='+JSON.stringify(facilityDetails)+';\n'+src);
 await cp('.openai/hosting.json','dist/.openai/hosting.json').catch(e=>{if(e.code!=='ENOENT')throw e;});
 await cp('drizzle','dist/drizzle',{recursive:true});
+
+await mkdir('dist/vercel-static',{recursive:true});
+await writeFile('dist/vercel-static/robots.txt','User-agent: *\nDisallow: /\n');

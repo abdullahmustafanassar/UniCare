@@ -121,7 +121,7 @@ async function cms(){
 async function render(){
  const [r,id]=route(),t=++token;navRender(r);
  const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,register,profile,health,bookings:bookingsPage,cms};
- try{const w=await (views[r]??home)();if(t===token)main.innerHTML=w;}
+ try{const w=await (views[r]??home)();if(t===token)main.innerHTML=(db.databaseConfigured===false?'<div class="shell">'+msg('Read-only demo: listings and articles are available. Connect the Vercel database to enable sign-in, bookings and the CMS.')+'</div>':'')+w;}
  catch(e){if(t===token)main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));}
 }
 function navigate(r){if(modal.open)modal.close();const to=pagePath(r);if(location.pathname+location.search===to)render();else location.assign(to);}

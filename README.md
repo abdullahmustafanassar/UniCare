@@ -37,3 +37,14 @@ For a private ChatGPT Sites deployment, use your own Site's hosting configuratio
 - `wrangler.example.jsonc` and `.openai/hosting.example.json`: portable configuration examples.
 
 The export intentionally excludes built output, credentials, hosted database rows, account sessions, and instance-specific settings.
+
+## Deploy on Vercel
+
+The original ChatGPT Sites demo receives a Cloudflare `DB` binding automatically; Vercel does not. The Vercel handler in `api/unicare.mjs` translates the same SQLite queries to Turso. It applies the idempotent schema on first connection and seeds fictional records. **No hosted UniCare data is copied.**
+
+1. In your Vercel project, use the repository root. Leave the framework preset as **Other** and clear any old overrides for the build command or output directory. The committed `vercel.json` supplies those settings and routes both pages and API requests.
+2. To enable the database workflows, install [Turso in Vercel Marketplace](https://vercel.com/marketplace/tursocloud/database) and connect a **separate test database** to the UniCare project. The integration sets `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. Use Vercel's environment-variable dashboard for secrets, never GitHub or chat.
+3. Set distinct, randomly generated test passwords (at least 16 characters) as `UNICARE_ADMIN_PASSWORD` and `UNICARE_TEST_PASSWORD` before the first database-backed request. The hosted ChatGPT demo passwords are not reused. Enable Vercel Deployment Protection or another access gate before sharing any admin-enabled deployment.
+4. Redeploy after setting or changing environment variables. The link should browse in read-only mode when no database is configured; sign-in, reservations, uploads and admin editing require the database.
+
+Use `npm ci` and `npm test` for the Vercel adapter tests in addition to the existing demo checks.

@@ -1,6 +1,6 @@
-import {providers as initialProviders,plans as initialPlans} from '../../public/engine.mjs';
-import {articles} from '../../public/blog-seed.mjs';
-import {facilityDetails} from '../../public/facility-seed.mjs';
+import {providers as initialProviders,plans as initialPlans} from '../public/engine.mjs';
+import {articles} from '../public/blog-seed.mjs';
+import {facilityDetails} from '../public/facility-seed.mjs';
 const json=(o,status=200,h={})=>Response.json(o,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff',...h}});
 const list=async (db,kind)=>(await db.prepare('SELECT id,data FROM records WHERE kind=? ORDER BY id').bind(kind).all()).results.map(r=>({...JSON.parse(r.data),id:r.id}));
 const entry=async(db,k,id)=>{const r=await db.prepare('SELECT data FROM records WHERE kind=? AND id=?').bind(k,id).first();return r?{...JSON.parse(r.data),id}:null};
@@ -27,12 +27,20 @@ const accounts=[
 const sessionCookie=(v,age)=>'uc_session='+v+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age='+age;
 const masters=['facility','doctor','insurer','article','page','social'];
 let seeded;
-async function seed(db,env){
- if(await entry(db,'internal','seed-v2'))return;
+function catalogSeed(){
  const a=initialProviders.map((p,i)=>({id:p.id,kind:'facility',data:{...p,...facilityDetails[p.id],active:true}}));
  const docs=a.flatMap(({id,data},i)=>[0,1].map((k)=>({id:'DR'+(2*i+k+1),kind:'doctor',data:{display:i===0&&k===0?'Dr. Mara Sample':'Dr. '+['Samir','Rana','Nadia','Adam','Maya','Nour','Karim','Salma','Youssef','Mariam'][i]+' '+(k?'Cedar':'Reed'),facility:id,specialty:data.specialty,bio:'Fictional clinician profile for the UniCare demo.',active:true,account:i===0&&k===0?'demo-doctor':''}})));
  const insurers=initialPlans.map((plan,i)=>({id:String(i),kind:'insurer',data:{name:['Blue Nile Demo Insurance','Golden Delta Demo Assurance','Family Bridge Demo Health'][i],plan,active:true}}));
  const pages=[['home','Find care. Know your coverage.','Search hospitals, clinics and doctors, then review your insurance before booking.'],['about','About UniCare','UniCare is a concept for connecting provider discovery, insurance and patient records across Egypt. This private site uses fictional data only.'],['contact','Contact UniCare','Select a sample topic to test the Contact Us workflow. Do not send real personal or medical information.']];
+ return {a,docs,insurers,pages};
+}
+export function previewCatalog(withBodies=false){
+ const {a,docs,insurers,pages}=catalogSeed();
+ return {facilities:a.map(x=>({...x.data,id:x.id})),doctors:docs.map(x=>{const {account,...clean}=x.data;return {...clean,id:x.id}}),insurers:insurers.map(x=>({...x.data,id:x.id})),pages:pages.map(([id,title,body])=>({id,title,body,active:true})),articles:articles.map(({body,...a},i)=>({...a,...(withBodies?{body}:{}),id:'A'+String(i+1).padStart(2,'0')}))};
+}
+async function seed(db,env){
+ if(await entry(db,'internal','seed-v2'))return;
+ const {a,docs,insurers,pages}=catalogSeed();
  const keys=[...a,...docs,...insurers,...articles.map((x,i)=>({id:'A'+String(i+1).padStart(2,'0'),kind:'article',data:{...x,active:true}})),...pages.map(([id,title,body])=>({id,kind:'page',data:{title,body,active:true}}))];
  for(let i=0;i<keys.length;i+=35)await db.batch(keys.slice(i,i+35).map(x=>db.prepare('INSERT OR IGNORE INTO records VALUES (?,?,?)').bind(x.kind,x.id,JSON.stringify(x.data))));
  for(const [id,role,display] of accounts){const pw=role==='admin'?env.UNICARE_ADMIN_PASSWORD:env.UNICARE_TEST_PASSWORD;if(typeof pw!=='string'||pw.length<16)continue;const salt=uid();await db.prepare('INSERT OR IGNORE INTO accounts(id,username,role,display,salt,secret,lookup) VALUES (?,?,?,?,?,?,?)').bind(id,id,role,display,salt,await hash(pw,salt),id==='demo-patient'?1:0).run()}
@@ -75,10 +83,11 @@ const escapeHTML=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const from64=a=>Uint8Array.from(atob(a),c=>c.charCodeAt(0));
 const HTML_HEADERS={'content-type':'text/html; charset=utf-8','x-robots-tag':'noindex, nofollow','cache-control':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"};
 async function sitePage(u,env){
+ const assets=env.ASSETS??(typeof ASSETS==='undefined'?{}:ASSETS);
  const raw=u.pathname;
  if(raw==='/robots.txt')return new Response('User-agent: *\nDisallow: /\n',{headers:{'content-type':'text/plain; charset=utf-8','x-robots-tag':'noindex'}});
- if(raw!=='/index.html'&&ASSETS[raw]){
-  const [type,a]=ASSETS[raw];
+ if(raw!=='/index.html'&&assets[raw]){
+  const [type,a]=assets[raw];
   return new Response(from64(a),{headers:{'content-type':type,'cache-control':raw.startsWith('/favicon')||raw==='/apple-touch-icon.png'?'public, max-age=3600':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
  }
  const path=raw==='/index.html'?'/':raw.replace(/\/$/,'')||'/';
@@ -105,13 +114,14 @@ async function sitePage(u,env){
  }
  const links=social.filter(x=>x.active&&socialUrl(x.network,x.url)).map(x=>'<a href="'+escapeHTML(socialUrl(x.network,x.url))+'" target="_blank" rel="noopener noreferrer">'+escapeHTML(x.network)+'</a>').join('');
  const values={TITLE:escapeHTML(heading+' | UniCare Egypt'),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:links?'<div class="footer-social-links">'+links+'</div>':'<p>Official profiles will be listed here when available.</p>',YEAR:new Date().getUTCFullYear()};
- const html=new TextDecoder().decode(from64(ASSETS['/index.html'][1])).replace(/%%([A-Z_]+)%%/g,(_,k)=>values[k]??'');
+ const html=new TextDecoder().decode(from64(assets['/index.html'][1])).replace(/%%([A-Z_]+)%%/g,(_,k)=>values[k]??'');
  return new Response(html,{status,headers:HTML_HEADERS});
 }
 
 export default {async fetch(req,env){
  const u=new URL(req.url), path=u.pathname,m=req.method;
  if(!path.startsWith('/api/')){return sitePage(u,env);}
+ if(path==='/api/template'&&m==='GET'){const k=u.searchParams.get('kind');if(!Object.hasOwn(template,k))return json({error:'Template not found.'},404);return new Response(template[k],{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="unicare-demo-'+k+'.txt"','x-content-type-options':'nosniff'}});}
  try{
   if(!env.DB)return json({error:'Database binding is unavailable.'},503);
   if(!['GET','POST'].includes(m))bad('Method not allowed.',405);
@@ -203,7 +213,7 @@ export default {async fetch(req,env){
    if(!p?.lookup)bad('This sample patient has not granted lookup consent.',403);
    return json({name:p.display,reference:'UC-DEMO-0001',plan:'Sample Gold',status:'Active (fictional)',note:'Private reports and documents are excluded from lookup.'});
   }
-  if(path==='/api/template'&&m==='GET'){const k=u.searchParams.get('kind');if(!Object.hasOwn(template,k))bad('Template not found.',404);return new Response(template[k],{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="unicare-demo-'+k+'.txt"','x-content-type-options':'nosniff'}});}
+
   if(path==='/api/upload'&&m==='POST'){
    require('patient','doctor');const f=await req.formData().catch(()=>bad('Use the sample upload form.'));
    const k=f.get('kind'),file=f.get('file');

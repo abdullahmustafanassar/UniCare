@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist/vercel-static",
+  "functions": {
+    "api/unicare.mjs": {
+      "includeFiles": "{public/**,drizzle/**}",
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    { "source": "/", "destination": "/api/unicare?__uc_path=/" },
+    { "source": "/((?!api/unicare(?:/|$)).*)", "destination": "/api/unicare?__uc_path=/$1" }
+  ]
+}

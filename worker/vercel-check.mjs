@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {handle, normalizeVercelURL, migrate} from '../api/unicare.mjs';
+import {sqliteAdapter} from './turso.mjs';
+import worker from './index.mjs';
+
+assert.equal(normalizeVercelURL('https://demo.example/api/unicare?__uc_path=%2Fapi%2Farticle&id=A01').href,'https://demo.example/api/article?id=A01');
+assert.equal(normalizeVercelURL('https://demo.example/api/unicare?__uc_path=%2F%2Fbad.example'),null);
+assert.equal(normalizeVercelURL('https://demo.example/api/unicare?__uc_path=%2F..%2Fapi'),null);
+delete process.env.TURSO_DATABASE_URL;delete process.env.TURSO_AUTH_TOKEN;
+const rq=(p,method='GET',body,headers={})=>new Request('https://demo.example'+p,{method,headers,...(body===undefined?{}:{body})});
+const html=await handle(rq('/api/unicare?__uc_path=/'));
+assert.equal(html.status,200);assert.match(await html.text(),/<title>Find care/);
+assert.equal((await handle(rq('/api/unicare?__uc_path=/app.mjs'))).status,200);
+const catalog=await handle(rq('/api/unicare?__uc_path=/api/catalog'));
+const fallback=await catalog.json();assert.equal(fallback.databaseConfigured,false);assert.equal(fallback.articles.length,50);assert.equal(fallback.facilities.length,10);
+assert.equal((await handle(rq('/api/unicare?__uc_path=/api/login','POST','{}',{'content-type':'application/json'}))).status,503);
+assert.equal((await handle(rq('/api/unicare?__uc_path=/api/article&id=A01'))).status,200);
+const connection=new DatabaseSync(':memory:');
+function execute({sql,args}){const s=connection.prepare(sql);if(/^\s*(select|pragma)/i.test(sql))return {rows:s.all(...args),rowsAffected:0};return {rows:[],rowsAffected:Number(s.run(...args).changes)};}
+const DB=sqliteAdapter({async execute(q){return execute(q)},async batch(q,mode){assert.equal(mode,'write');return q.map(execute)}});
+await migrate(DB);
+const env={DB,UNICARE_ADMIN_PASSWORD:'fixture-long-admin-password',UNICARE_TEST_PASSWORD:'fixture-long-other-password'};
+const dbCatalog=await worker.fetch(rq('/api/catalog'),env);
+assert.equal(dbCatalog.status,200);
+assert.equal((await dbCatalog.json()).doctors.length,20);
+const login=await worker.fetch(rq('/api/login','POST',JSON.stringify({username:'demo-admin',password:env.UNICARE_ADMIN_PASSWORD}),{'content-type':'application/json','origin':'https://demo.example'}),env);
+assert.equal(login.status,200);
+const cookie=login.headers.get('set-cookie').split(';')[0];
+const cms=await worker.fetch(rq('/api/cms?kind=article','GET',undefined,{cookie}),env);
+assert.equal((await cms.json()).rows.length,50);
+console.log('Vercel routing, read-only fallback, migration, database login and CMS checks passed.');
