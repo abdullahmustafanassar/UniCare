@@ -65,3 +65,5 @@
 @keyframes neural-node{0%,100%{transform:scale(1)}45%{transform:scale(1.48)}}
 @media(max-width:700px){.neural-backdrop--hero svg{inset-inline-start:-140px;bottom:-43px;width:680px}.neural-backdrop--hub svg{inset-inline-end:-140px;top:-96px;width:560px}}
 @media(prefers-reduced-motion:reduce){.neural-signals path,.neural-nodes circle{animation:none}.neural-signals{display:none}}
+
+.hero-video-credit{margin-block:0;padding-block:7px 10px;text-align:end;color:#465e70;font-size:.73rem;line-height:1.45}

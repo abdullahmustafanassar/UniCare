@@ -1,13 +1,10 @@
-# UniCare critical care homepage video
+# UniCare ICU hero video (2026)
 
-This 60-second silent montage uses edited Pexels stock footage to illustrate modern hospital equipment and bedside care. It is not a recording of UniCare services and does not imply an endorsement, availability of a device at a listed facility, or that any particular device is the newest model.
+The 60-second silent edit illustrates intensive care equipment and team training. It is not a recording of UniCare services, a clinical training resource, or a claim about equipment available at any facility listed by UniCare.
 
-- [Modern hospital room and bed](https://www.pexels.com/video/a-hospital-room-with-medical-equipment-5203512/)
-- [Bedside patient examination](https://www.pexels.com/video/patient-having-an-ear-examination-6130035/)
-- [Digital patient monitor](https://www.pexels.com/video/a-footage-of-a-patient-monitor-6287765/)
-- [IV infusion pump](https://www.pexels.com/video/hospital-iv-drip-connected-to-infusion-pump-34263157/)
-- [Handheld respiratory support equipment](https://www.pexels.com/video/medical-staff-operating-ventilation-equipment-29678479/)
-- [Doctor and nurse reviewing care](https://www.pexels.com/video/doctor-talking-to-a-nurse-7423713/)
-- [Bedside patient support](https://www.pexels.com/video/woman-laying-down-in-hospital-6130036/)
+All source footage was filmed and published in 2026. The selected footage was edited and upscaled for web display. The desktop file is 3840 × 2160; a lightweight rendition serves smaller screens and data-saving connections.
 
-Source material is used under the [Pexels License](https://www.pexels.com/license/). The desktop delivery is 3840 × 2160, with non-UHD shots upscaled as needed. Smaller screens and data-saving connections use a lighter rendition. The production build assembles the versioned UHD parts into a single seekable MP4.
+- [U.S. Naval Hospital Guam ICU Tour](https://www.dvidshub.net/video/997537/us-naval-hospital-guam-icu-tour), courtesy video via DVIDS. Filmed February 26, 2026; published March 5, 2026. ICU room, displays, and equipment.
+- [B-roll: US, Tanzania enhance ICU readiness with ventilator training](https://www.dvidshub.net/video/999485/b-roll-us-tanzania-enhance-icu-readiness-with-ventilator-training), video by Staff Sgt. Jan Valle, via DVIDS. Filmed March 2026; published March 20, 2026. Ventilator close-ups and clinician training.
+
+The source pages mark both videos as public domain and link to the [DVIDS public-use notice](https://www.dvidshub.net/about/copyright). The appearance of U.S. Department of War (DoW) visual information does not imply or constitute DoW endorsement.
