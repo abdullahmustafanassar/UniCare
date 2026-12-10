@@ -103,7 +103,7 @@ async function assignedCoverage(db,target,record){
   limit:'Estimate covers one listed consultation. No annual benefit balance is tracked.',
   exclusions:'Tests, medicines, procedures and real claims are outside the demo.',
   preapproval:'Required for facilities flagged for prior approval.',
-  outside:'Full facility fee plus the displayed EGP 120 sample surcharge, or choose self-pay.'};
+  outside:'Full facility fee plus the facility’s displayed sample surcharge, or choose self-pay.'};
 }
 async function privateDetail(db,target,admin){
  const stored=await entry(db,'private-profile',target.id)||{};
@@ -115,7 +115,7 @@ async function privateDetail(db,target,admin){
  const doctors=target.role==='doctor'?(await list(db,'doctor')).filter(d=>d.account===target.id):[];
  const facilities=doctors.length?await list(db,'facility'):[];
  const affiliations=await Promise.all(doctors.map(async d=>{
-  const next=await db.prepare("SELECT date,time FROM slots WHERE doctor=? AND date>=? AND NOT EXISTS(SELECT 1 FROM bookings WHERE slot=slots.id AND state<>'Cancelled') ORDER BY date,time LIMIT 1").bind(d.id,new Date().toISOString().slice(0,10)).first();
+  const next=await db.prepare("SELECT date,time FROM slots WHERE doctor=? AND date>=? AND NOT EXISTS(SELECT 1 FROM records WHERE kind='blocked-slot' AND id=slots.id) AND NOT EXISTS(SELECT 1 FROM bookings WHERE slot=slots.id AND state<>'Cancelled') ORDER BY date,time LIMIT 1").bind(d.id,new Date().toISOString().slice(0,10)).first();
   return {specialty:d.specialty,facility:facilities.find(f=>f.id===d.facility)?.name||'Unavailable',next:next?next.date+' · '+next.time+' Cairo local time':'No upcoming openings'};
  }));
  return {display:target.display,role:target.role,values,editable,choices:profileChoices,affiliations,coverage:target.role==='patient'?await assignedCoverage(db,target,stored):null,
@@ -141,10 +141,71 @@ export function quote(f,insurer,p){
  const fee=Number(f.fee);if(!Number.isFinite(fee)||fee<0)return null;
  if(!insurer)return {status:'Self-pay',base:fee,extra:0,patient:fee,plan:'Self-pay',approval:'Not required'};
  const match=Array.isArray(f.net)&&f.net.includes(Number(insurer.id));
- if(!match)return {status:'Out of network',base:fee,extra:120,patient:fee+120,plan:insurer.plan,approval:'Not applicable'};
- const part=Math.round(fee*.2);
+ if(!match)return {status:'Out of network',base:fee,extra:f.outFee??120,patient:fee+(f.outFee??120),plan:insurer.plan,approval:'Not applicable'};
+ const part=(Math.round(fee*100)-Math.round(Math.round(fee*100)*.8))/100;
  return {status:f.prior?'Preauthorization required':'In network',base:fee,extra:0,patient:part,plan:insurer.plan,approval:f.prior?'Pending':'Not required'};
 }
+const cairoNow=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+const validDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&new Date(s+'T12:00:00Z').toJSON()?.slice(0,10)===s;
+const validTime=s=>typeof s==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+const unblocked="NOT EXISTS(SELECT 1 FROM records WHERE kind='blocked-slot' AND id=slots.id)";
+const sameVisitTime="busy.date=slots.date AND busy.time=slots.time AND (busy.doctor=slots.doctor OR (busy.clinician<>'' AND busy.clinician=(SELECT json_extract(data,'$.account') FROM records WHERE kind='doctor' AND id=slots.doctor)))";
+const unbooked='NOT EXISTS(SELECT 1 FROM occupied_visit_times busy WHERE '+sameVisitTime+')';
+function receipt(p,state){
+ if(p.receipt)return p.receipt;
+ const base=Math.round(Number(p.base||0)*100),extra=Math.round(Number(p.extra||0)*100),due=Math.round(Number(p.patient||0)*100);
+ return {currency:'EGP',base,extra,due,insurer:Math.max(0,base+extra-due),percent:null,eligible:null,at:null,legacy:true};
+}
+function financial(p,state){
+ const q=receipt(p,state),entries=p.entries||[];
+ const paid=entries.reduce((sum,e)=>sum+e.amount,0),target=['Cancelled','No show'].includes(state)?0:q.due;
+ return {paid,target,balance:target-paid,status:paid>target?'Refund due':paid>0?'Settled':target===0?(entries.length?'Refunded':'Void'):'Outstanding'};
+}
+async function reservationQuote(db,patient,b){
+ const slot=await db.prepare('SELECT * FROM slots WHERE id=? AND '+unblocked).bind(b.slot||'').first();
+ if(!slot||slot.date+' '+slot.time<=cairoNow())bad('Choose a future open slot.');
+ const doctor=await entry(db,'doctor',slot.doctor),facility=doctor&&await entry(db,'facility',doctor.facility);
+ if(!doctor?.active||!facility?.active)bad('Provider unavailable.');
+ let insurer=null,policy=null;
+ if(b.plan!=='self'){
+  policy=await entry(db,'private-profile',patient);
+  insurer=await entry(db,'insurer',b.plan||'');
+  const [start,end]=(policy?.period||'').split(' / ');
+  const member='SAMPLE-'+(await tokenKey('demo-membership:'+patient)).slice(0,8).toUpperCase();
+  if(!insurer?.active||policy?.plan!==b.plan||policy.status!=='Active'||!start||!end||slot.date<start||slot.date>end||(typeof b.member==='string'?b.member.trim().toUpperCase():'')!==member)bad('The selected policy could not be verified for this appointment.');
+ }
+ const q=quote(facility,insurer);
+ if(!q)bad('Facility price unavailable.');
+ const base=Math.round(q.base*100),extra=Math.round(q.extra*100),percent=insurer&&q.status!=='Out of network'?80:0;
+ const eligible=percent?base:0,contribution=Math.round(eligible*percent/100),due=base+extra-contribution;
+ const snap={currency:'EGP',base,extra,eligible,percent,insurer:contribution,due};
+ const version=await tokenKey(JSON.stringify([slot.id,doctor.id,facility.id,b.plan,q.plan,q.status,q.approval,snap]));
+ return {slot,doctor,facility,q:{...q,patient:due/100,receipt:snap,version},policy};
+}
+async function bookingScope(db,a,p,patient){
+ if(a.role==='admin')return true;
+ if(a.role==='patient')return patient===a.id;
+ if(a.role==='doctor')return (await entry(db,'doctor',p.doctor))?.account===a.id;
+ if(a.role==='facility')return (await entry(db,'manager',a.id))?.facility===p.facility;
+ return a.role==='insurer'&&!['Self-pay','Out of network'].includes(p.status);
+}
+function permittedActions(a,r,p){
+ const role=a.role,state=r.state,f=financial(p,state),actions=[];
+ const staff=['admin','facility','doctor'].includes(role);
+ if(state==='Confirmed'){
+  if((role==='patient'||staff)&&p.date+' '+p.time>cairoNow())actions.push('cancel','reschedule');
+  if(staff&&p.date+' '+p.time<=cairoNow()){
+   actions.push('no-show');if(['Approved','Not required','Not applicable'].includes(p.approval))actions.push('attend');
+  }
+  if(['admin','insurer'].includes(role)&&p.approval==='Pending')actions.push('approve','deny');
+ }
+ if(state==='Attended'&&staff&&p.claim==='Not submitted'&&!['Self-pay','Out of network'].includes(p.status))actions.push('claim');
+ if(['admin','insurer'].includes(role)&&p.claim==='Submitted')actions.push('settle');
+ if(role==='admin'&&f.balance>0)actions.push('collect');
+ if(role==='admin'&&f.balance<0)actions.push('refund');
+ return actions;
+}
+
 const rowJSON=x=>({...JSON.parse(x.data),coverageStatus:JSON.parse(x.data).status,id:x.id,status:x.state});
 const PAGE_META={
  '/':['Find care. Know your coverage.','Explore hospital and clinic listings, appointment booking, medical insurance and personal health records in the private UniCare Egypt demo.'],
@@ -266,48 +327,111 @@ export default {async fetch(req,env){
   if(path==='/api/article'&&m==='GET'){const r=await entry(db,'article',u.searchParams.get('id'));if(!r?.active)bad('Article not found.',404);return json(r);}
   if(path==='/api/availability'&&m==='GET'){
    const d=await entry(db,'doctor',u.searchParams.get('doctor'));if(!d?.active)bad('Doctor unavailable.',404);
-   const rr=await db.prepare("SELECT id,date,time FROM slots WHERE doctor=? AND date>=? AND NOT EXISTS(SELECT 1 FROM bookings WHERE slot=slots.id AND state<>'Cancelled') ORDER BY date,time LIMIT 120").bind(d.id,new Date().toISOString().slice(0,10)).all();return json({slots:rr.results});
+   const rr=await db.prepare("SELECT id,date,time FROM slots WHERE doctor=? AND date||' '||time>? AND "+unblocked+" AND "+unbooked+" ORDER BY date,time LIMIT 120").bind(d.id,cairoNow()).all();return json({slots:rr.results});
   }
   if(path==='/api/quote'&&m==='POST'){
    const b=await body(),f=await entry(db,'facility',b.facility),i=b.plan==='self'?null:await entry(db,'insurer',b.plan);
    if(!f?.active||(b.plan!=='self'&&!i?.active))bad('Pick a listed facility and plan.');return json(quote(f,i));
   }
-  if(path==='/api/reserve'&&m==='POST'){
+  if(path==='/api/calendar'){
+   require('doctor','admin');
+   const b=m==='POST'?await body():Object.fromEntries(u.searchParams);
+   const d=await entry(db,'doctor',b.doctor||'');
+   if(!d?.active||(a.role==='doctor'&&a.id!==d.account))bad('Calendar unavailable.',403);
+   if(m==='GET'){
+    if(!validDay(b.date))bad('Select a calendar date.');
+    const rr=await db.prepare("SELECT slots.id,slots.date,slots.time,busy.id AS reservation,CASE WHEN busy.id IS NOT NULL THEN 'Booked' WHEN block.id IS NOT NULL THEN 'Blocked' ELSE 'Available' END AS state FROM slots LEFT JOIN records block ON block.kind='blocked-slot' AND block.id=slots.id LEFT JOIN occupied_visit_times busy ON "+sameVisitTime+" WHERE slots.doctor=? AND slots.date BETWEEN ? AND date(?,'+6 days') ORDER BY slots.date,slots.time").bind(d.id,b.date,b.date).all();
+    return json({slots:rr.results});
+   }
+   if(!['open','block'].includes(b.action)||!Array.isArray(b.dates)||!b.dates.length||b.dates.length>31||!validTime(b.time)||!b.dates.every(day=>validDay(day)&&day+' '+b.time>cairoNow()))bad('Choose future dates and a valid Cairo time.');
+   const commands=[];
+   for(const day of new Set(b.dates)){
+    const id=d.id+'_'+day+'_'+b.time;
+    commands.push(db.prepare('INSERT OR IGNORE INTO slots VALUES (?,?,?,?)').bind(id,d.id,day,b.time));
+    commands.push(b.action==='open'?db.prepare("DELETE FROM records WHERE kind='blocked-slot' AND id=? AND EXISTS(SELECT 1 FROM slots WHERE id=? AND "+unbooked+")").bind(id,id):db.prepare("INSERT OR IGNORE INTO records SELECT 'blocked-slot',?,'{}' FROM slots WHERE id=? AND "+unbooked+"").bind(id,id));
+   }
+   await db.batch(commands);await audit(db,a,b.action+' calendar dates',d.id);return json({ok:true});
+  }
+  if(path==='/api/manager-setup'&&m==='POST'){
+   require('admin');const b=await body(),f=await entry(db,'facility',b.facility||'');
+   if(!f?.active||!/^demo-org-[a-z0-9-]{3,24}$/.test(b.username||''))bad('Choose a listed facility and a unique demo-org- alias.');
+   const prior=await db.prepare('SELECT role FROM accounts WHERE id=?').bind(b.username).first();
+   if(prior)bad('Choose an unused organization account alias.',409);
+   const password=uid()+uid(),salt=uid(),digest=await hash(password,salt);
+   await db.batch([db.prepare("INSERT INTO accounts(id,username,role,display,salt,secret) VALUES (?,?,'facility',?,?,?)").bind(b.username,b.username,'Demo facility manager',salt,digest),db.prepare("INSERT INTO records VALUES ('manager',?,?)").bind(b.username,JSON.stringify({facility:f.id}))]);
+   await audit(db,a,'created facility manager',f.id);return json({password},201);
+  }
+  if(path==='/api/facility-settings'){
+   require('facility');const scope=await entry(db,'manager',a.id),f=scope&&await entry(db,'facility',scope.facility);
+   if(!f?.active)bad('Facility assignment unavailable.',403);
+   if(m==='GET')return json({name:f.name,net:f.net||[],outFee:f.outFee??120});
+   const b=await body();if(!Array.isArray(b.net)||!b.net.every(n=>[0,1,2].includes(n))||!Number.isSafeInteger(b.outFee)||b.outFee<0||b.outFee>10000)bad('Choose listed plans and a whole EGP fee from 0 to 10000.');
+   await db.prepare("UPDATE records SET data=json_set(data,'$.outFee',?,'$.net',json(?)) WHERE kind='facility' AND id=?").bind(b.outFee,JSON.stringify([...new Set(b.net)]),f.id).run();
+   await audit(db,a,'updated facility network and surcharge',f.id);return json({ok:true});
+  }
+  if((path==='/api/reservation-quote'||path==='/api/reserve')&&m==='POST'){
    require('patient');const b=await body();
-   const s=await db.prepare('SELECT * FROM slots WHERE id=? AND date>=?').bind(b.slot,new Date().toISOString().slice(0,10)).first();
-   if(!s)bad('Select an available appointment.');
-   const d=await entry(db,'doctor',s.doctor),f=d?await entry(db,'facility',d.facility):null,i=b.plan==='self'?null:await entry(db,'insurer',b.plan);
-   if(!d?.active||!f?.active||(b.plan!=='self'&&!i?.active))bad('Pick a listed plan and provider.');
-   const q=quote(f,i);if(q.extra&&!b.acceptExtra)bad('Accept the displayed extra charge to continue.');
-   const keyid=uid(),data={patient:a.id,doctor:d.id,doctorName:d.display,facility:f.id,facilityName:f.name,date:s.date,time:s.time,claim:'Not submitted',...q};
-   const row=await db.prepare("INSERT OR IGNORE INTO bookings VALUES (?,?,?,'Confirmed',?)").bind(keyid,a.id,s.id,JSON.stringify(data)).run();
-   if(row.meta.changes!==1)bad('That slot was just taken. Choose another.',409);
-   await audit(db,a,'booked',keyid);return json({id:keyid,...data,status:'Confirmed'},201);
+   const confirm=path.endsWith('/reserve');
+   let id;
+   if(confirm){
+    if(typeof b.key!=='string'||!/^[-a-f0-9]{36}$/.test(b.key))bad('Reopen the reservation review.');
+    id=await tokenKey(a.id+'|'+b.key);
+    const prior=await db.prepare('SELECT * FROM bookings WHERE id=? AND patient=?').bind(id,a.id).first();
+    if(prior){const saved=JSON.parse(prior.data);if(saved.version!==b.version)bad('Use a fresh reservation review.',409);return json({id,patient:saved.patientDue??saved.receipt.due/100});}
+   }
+   const {slot,doctor,facility,q,policy}=await reservationQuote(db,a.id,b);
+   if(!confirm)return json(q);
+   if(q.version!==b.version)bad('The estimate changed. Review the current quote.',409);
+   if(q.status==='Out of network'&&b.acceptExtra!==true)bad('Acknowledge the out-of-network total.');
+   const at=new Date().toISOString(),data={doctor:doctor.id,doctorName:doctor.display,facility:facility.id,facilityName:facility.name,date:slot.date,time:slot.time,planId:b.plan,claim:'Not submitted',...q,receipt:{...q.receipt,at},events:[{at,action:'booked',role:a.role,actor:a.id}]};
+   // Guard facility and policy inputs inside the slot acquisition statement.
+   const guard=" AND EXISTS(SELECT 1 FROM records WHERE kind='facility' AND id=? AND json_extract(data,'$.active')=1 AND json_extract(data,'$.fee')=? AND coalesce(json_extract(data,'$.outFee'),120)=? AND json_extract(data,'$.net')=? AND coalesce(json_extract(data,'$.prior'),0)=?) AND EXISTS(SELECT 1 FROM records WHERE kind='doctor' AND id=? AND json_extract(data,'$.active')=1 AND json_extract(data,'$.facility')=?)";
+   const args=[id,a.id,JSON.stringify(data),slot.id,facility.id,facility.fee,facility.outFee??120,JSON.stringify(facility.net),facility.prior?1:0,doctor.id,facility.id];
+   const policyGuard=policy?" AND EXISTS(SELECT 1 FROM records WHERE kind='private-profile' AND id=? AND json_extract(data,'$.plan')=? AND json_extract(data,'$.period')=? AND json_extract(data,'$.status')='Active') AND EXISTS(SELECT 1 FROM records WHERE kind='insurer' AND id=? AND json_extract(data,'$.active')=1 AND json_extract(data,'$.plan')=?)":"";
+   if(policy)args.push(a.id,b.plan,policy.period,b.plan,q.plan);
+   const row=await db.prepare("INSERT OR IGNORE INTO bookings SELECT ?,?,slots.id,'Confirmed',? FROM slots WHERE slots.id=? AND "+unblocked+" AND "+unbooked+guard+policyGuard).bind(...args).run();
+   if(!row.meta.changes){const replay=await db.prepare('SELECT data FROM bookings WHERE id=?').bind(id).first();if(replay&&JSON.parse(replay.data).version===q.version)return json({id,patient:q.patient});bad('Slot or coverage changed. Review again.',409);}
+   return json({id,patient:q.patient},201);
   }
   if(path==='/api/bookings'&&m==='GET'){
-   require('patient','doctor','admin','insurer');let rr;
-   if(a.role==='patient')rr=await db.prepare('SELECT * FROM bookings WHERE patient=? ORDER BY rowid DESC').bind(a.id).all();
-   else if(a.role==='doctor'){
-    const ds=(await list(db,'doctor')).filter(q=>q.account===a.id);const all=(await db.prepare('SELECT * FROM bookings ORDER BY rowid DESC LIMIT 150').all()).results;
-    rr={results:all.filter(x=>ds.some(d=>d.id===JSON.parse(x.data).doctor))};
-   }else rr=await db.prepare('SELECT * FROM bookings ORDER BY rowid DESC LIMIT 150').all();
-   return json({bookings:rr.results.map(rowJSON)});
+   require('patient','doctor','facility','admin','insurer');
+   const scope=({patient:'patient=?',doctor:"EXISTS(SELECT 1 FROM records WHERE kind='doctor' AND id=json_extract(bookings.data,'$.doctor') AND json_extract(data,'$.account')=?)",facility:"json_extract(data,'$.facility')=(SELECT json_extract(data,'$.facility') FROM records WHERE kind='manager' AND id=?)",admin:'1',insurer:"json_extract(data,'$.status') NOT IN ('Self-pay','Out of network')"})[a.role];
+   const stmt=db.prepare('SELECT * FROM bookings WHERE '+scope+' ORDER BY rowid DESC');
+   const rows=(await (['admin','insurer'].includes(a.role)?stmt:stmt.bind(a.id)).all()).results;
+   return json({bookings:rows.map(r=>{const p=JSON.parse(r.data),base={...rowJSON(r),receipt:receipt(p,r.state),financial:financial(p,r.state),actions:permittedActions(a,r,p)};
+    delete base.patient;delete base.version;delete base.planId;
+    if(a.role!=='admin'&&base.events)base.events=base.events.map(({at,role,action})=>({at,role,action}));
+    if(['doctor','insurer'].includes(a.role)){delete base.entries;delete base.events;}
+    return base;})});
   }
   if(path==='/api/booking-action'&&m==='POST'){
-   require('patient','doctor','insurer','admin');const b=await body(),r=await db.prepare('SELECT * FROM bookings WHERE id=?').bind(b.id).first();if(!r)bad('Booking not found.',404);
-   const p=JSON.parse(r.data);let status=r.state;
-   if(a.role==='patient'&&r.patient===a.id&&b.action==='cancel'&&status==='Confirmed'){status='Cancelled';if(p.approval==='Pending')p.approval='Closed';}
-   else if(a.role==='insurer'&&status==='Confirmed'&&p.approval==='Pending'&&['approve','deny'].includes(b.action)){p.approval=b.action==='approve'?'Approved':'Denied';}
-   else if(a.role==='doctor'&&['attend','claim'].includes(b.action)){
-    const d=await entry(db,'doctor',p.doctor);if(d?.account!==a.id)bad('This booking belongs to another doctor.',403);
-    if(b.action==='attend'&&status==='Confirmed'&&['Approved','Not required','Not applicable'].includes(p.approval))status='Attended';
-    else if(b.action==='claim'&&status==='Attended'&&p.claim==='Not submitted'&&p.status!=='Self-pay'&&p.status!=='Out of network')p.claim='Submitted';
-    else bad('Action is not available at this stage.');
-   }else if(a.role==='insurer'&&b.action==='settle'&&p.claim==='Submitted')p.claim='Paid (demo)';
-   else bad('Action is not available at this stage.',403);
-   const q=await db.prepare('UPDATE bookings SET state=?,data=? WHERE id=? AND state=? AND data=?').bind(status,JSON.stringify(p),b.id,r.state,r.data).run();
-   if(!q.meta.changes)bad('Booking changed. Refresh and retry.',409);await audit(db,a,b.action,b.id);return json({ok:true});
+   require('patient','doctor','facility','insurer','admin');const b=await body(),r=await db.prepare('SELECT * FROM bookings WHERE id=?').bind(b.id||'').first();
+   if(!r)bad('Reservation unavailable.',404);
+   const p=JSON.parse(r.data);if(!await bookingScope(db,a,p,r.patient))bad('Reservation unavailable.',403);
+   if(!permittedActions(a,r,p).includes(b.action))bad('Action unavailable at this stage.',409);
+   p.receipt??=receipt(p,r.state);
+   let state=r.state,slot=r.slot;const at=new Date().toISOString();
+   if(b.action==='reschedule'){
+    const s=await db.prepare('SELECT * FROM slots WHERE id=? AND doctor=? AND '+unblocked+' AND '+unbooked).bind(b.slot||'',p.doctor).first();
+    if(!s||s.date+' '+s.time<=cairoNow())bad('Choose a future available slot for the same doctor.');
+    if(p.status!=='Self-pay'){
+     const policy=await entry(db,'private-profile',r.patient),[start,end]=(policy?.period||'').split(' / ');
+     if(!p.planId||!(await entry(db,'insurer',p.planId))?.active||policy?.plan!==p.planId||policy.status!=='Active'||s.date<start||s.date>end)bad('Policy unavailable for this date. Cancel and rebook to review a new estimate.');
+    }
+    slot=s.id;p.date=s.date;p.time=s.time;
+   }else if(b.action==='cancel'||b.action==='no-show'){state=b.action==='cancel'?'Cancelled':'No show';if(p.approval==='Pending')p.approval='Closed';}
+   else if(b.action==='attend')state='Attended';
+   else if(b.action==='approve'||b.action==='deny')p.approval=b.action==='approve'?'Approved':'Denied';
+   else if(b.action==='claim'||b.action==='settle')p.claim=b.action==='claim'?'Submitted':'Paid (demo)';
+   else {const f=financial(p,state);(p.entries??=[]).push({at,action:b.action,amount:f.balance});}
+   (p.events??=[]).push({at,role:a.role,actor:a.id,action:b.action});
+   const guard=b.action==='reschedule'?' AND EXISTS(SELECT 1 FROM slots WHERE id=? AND '+unblocked+' AND '+unbooked+')':'';
+   const args=[state,slot,JSON.stringify(p),r.id,r.state,r.data];if(guard)args.push(slot);
+   const result=await db.prepare('UPDATE OR IGNORE bookings SET state=?,slot=?,data=? WHERE id=? AND state=? AND data=?'+guard).bind(...args).run();
+   if(!result.meta.changes)bad('Reservation changed. Refresh and retry.',409);
+   return json({ok:true});
   }
+
   if(path==='/api/profile-detail'){
    const admin=a?.role==='admin';
    require('patient','doctor','admin');
@@ -324,7 +448,7 @@ export default {async fetch(req,env){
    }
   }
   if(path==='/api/profile'&&m==='GET'){
-   require('patient','doctor','admin','insurer');const d=await db.prepare('SELECT id,name,template,created FROM documents WHERE account=? ORDER BY created DESC').bind(a.id).all();
+   require('patient','doctor','admin','insurer','facility');const d=await db.prepare('SELECT id,name,template,created FROM documents WHERE account=? ORDER BY created DESC').bind(a.id).all();
    const doctors=a.role==='doctor'?(await list(db,'doctor')).filter(x=>x.account===a.id):[];
    return json({user:safeUser(a),documents:d.results,doctors,syntheticId:a.id==='demo-patient'?'UC-DEMO-0001':null});
   }
@@ -351,7 +475,7 @@ export default {async fetch(req,env){
    require('doctor');const b=await body(),d=await entry(db,'doctor',b.doctor);
    if(!d?.active||d.account!==a.id)bad('No access to that doctor calendar.',403);
    const date=clean(b.date,10),time=clean(b.time,5);
-   if(!/^\d{4}-\d\d-\d\d$/.test(date)||date<new Date().toISOString().slice(0,10)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))bad('Choose a valid future date and time.');
+   if(!validDay(date)||!validTime(time)||date+' '+time<=cairoNow())bad('Choose a valid future date and time.');
    await db.prepare('INSERT OR IGNORE INTO slots VALUES (?,?,?,?)').bind(d.id+'_'+date+'_'+time,d.id,date,time).run();return json({ok:true});
   }
   if(path==='/api/health'&&m==='GET'){

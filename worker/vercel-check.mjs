@@ -64,3 +64,23 @@ assert.deepEqual(await DB.prepare("SELECT salt,secret FROM accounts WHERE id='de
 assert.equal((await DB.prepare("SELECT count(*) AS n FROM documents WHERE id='seed-doctor-credential'").first()).n,1);
 assert.equal((await DB.prepare("SELECT state FROM bookings WHERE id='fixture-booking'").first()).state,'Cancelled');
 console.log('Synthetic profiles, restricted document metadata, assignment updates and idempotent migration passed.');
+
+// Model an already-due visit to exercise settlement without moving the system clock.
+const receiptFixture={currency:'EGP',base:30000,eligible:30000,percent:80,insurer:24000,extra:0,due:6000,at:'2020-01-01T10:00:00Z'};
+const visit={doctor:'DR1',facility:'UC01',doctorName:'Fixture clinician',facilityName:'Fixture clinic',date:'2020-01-02',time:'10:00',plan:'Synthetic plan',status:'In network',approval:'Approved',claim:'Not submitted',receipt:receiptFixture};
+await DB.prepare("INSERT INTO bookings VALUES ('past-fixture','demo-patient','past-fixture-slot','Confirmed',?)").bind(JSON.stringify(visit)).run();
+const visitAction=(id,action)=>worker.fetch(rq('/api/booking-action','POST',JSON.stringify({id,action}),{cookie:rotatedCookie,origin:'https://demo.example','content-type':'application/json'}),env);
+for(const action of ['attend','claim','settle','collect'])assert.equal((await visitAction('past-fixture',action)).status,200,action);
+assert.equal((await visitAction('past-fixture','collect')).status,409);
+await DB.prepare("INSERT INTO bookings VALUES ('missed-fixture','demo-patient','missed-fixture-slot','Confirmed',?)").bind(JSON.stringify(visit)).run();
+assert.equal((await visitAction('missed-fixture','no-show')).status,200);
+const adminBookings=await (await adminGet('/api/bookings')).json(),finished=adminBookings.bookings.find(b=>b.id==='past-fixture'),missed=adminBookings.bookings.find(b=>b.id==='missed-fixture');
+assert.deepEqual(finished.receipt,receiptFixture);assert.equal(finished.claim,'Paid (demo)');assert.equal(finished.financial.paid,6000);assert.equal(missed.financial.target,0);
+const slotInsert=DB.prepare('INSERT INTO slots VALUES (?,?,?,?)');
+for(const doctor of ['DR1','DR2','DR3'])await slotInsert.bind('overlap-'+doctor,doctor,'2099-01-01','11:15').run();
+await DB.prepare("UPDATE records SET data=json_set(data,'$.account','demo-doctor') WHERE kind='doctor' AND id='DR3'").run();
+const addVisit=DB.prepare("INSERT OR IGNORE INTO bookings VALUES (?,?,?,'Confirmed',?)");
+assert.equal((await addVisit.bind('a','p1','overlap-DR1',JSON.stringify(visit)).run()).meta.changes,1);
+assert.equal((await addVisit.bind('b','p1','overlap-DR2',JSON.stringify(visit)).run()).meta.changes,0);
+assert.equal((await addVisit.bind('c','p2','overlap-DR3',JSON.stringify(visit)).run()).meta.changes,0);
+console.log('Attendance, no-show, simulated settlement and overlapping patient/clinician checks passed.');
