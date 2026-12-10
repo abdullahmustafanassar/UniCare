@@ -13,7 +13,6 @@ await cp('.openai/hosting.json','dist/.openai/hosting.json').catch(e=>{if(e.code
 await cp('drizzle','dist/drizzle',{recursive:true});
 
 await mkdir('dist/vercel-static',{recursive:true});
-await writeFile('dist/vercel-static/robots.txt','User-agent: *\nDisallow: /\n');
 
 await cp('media/icu-hero.mp4','dist/vercel-static/icu-hero.mp4');
 

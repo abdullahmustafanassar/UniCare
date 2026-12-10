@@ -158,7 +158,15 @@ async function cms(){
  const {rows}=await api('cms?kind='+cmsKind);cmsRows=rows;
  const title=x=>x.name||x.display||x.title||x.topic||x.event||x.id;
  const editable=!!cmsFields[cmsKind]||cmsKind==='account';
- return mast('Administrator tools','UniCare CMS','Manage fictional content and users. Changes are saved in the server database.')+section('<div class="feature-tiles">'+cmsKinds.map(([id,label])=>button(label,'cms-kind','data-id="'+id+'" aria-pressed="'+(id===cmsKind)+'"',id===cmsKind?'btn':'ghost')).join('')+'</div><div class="section two"><article class="panel"><div class="head-row"><h2>Records ('+rows.length+')</h2>'+(cmsFields[cmsKind]?button('New record','cms-new','','ghost'):'')+'</div><div class="cms-scroll">'+rows.map((x,i)=>'<div class="entry"><strong>'+esc(title(x))+'</strong><p class="hint">'+esc([x.id,x.type||x.role,x.subject,x.created,x.active===false||x.active===0?'Inactive':''].filter(Boolean).join(' · '))+'</p>'+(editable?button('Edit','cms-edit','data-index="'+i+'"','ghost'):'')+'</div>').join('')+'</div></article><article class="panel soft">'+editor(cmsKind,cmsEditor)+'</article></div>');
+ const groups=[['Directory',['facility','doctor','insurer']],['Publishing',['page','article','social']],['Administration',['account','contact','audit']]];
+ const labels=Object.fromEntries(cmsKinds);
+ const menu=groups.map(([group,kinds])=>'<details open><summary>'+group+'</summary>'+kinds.map(id=>button(labels[id],'cms-kind','data-id="'+id+'" aria-pressed="'+(id===cmsKind)+'"','cms-section')).join('')+'</details>').join('');
+ const counts=[['Published facilities',db.facilities.length],['Listed doctors',db.doctors.length],['Published articles',db.articles.length]];
+ const metrics=counts.map(([label,count])=>'<div><span>'+label+'</span><strong>'+count+'</strong></div>').join('');
+ const records=rows.map((x,i)=>'<tr><th scope="row">'+esc(title(x))+'</th><td>'+esc(x.type||x.role||x.subject||x.created||(x.active===false||x.active===0?'Inactive':x.active?'Published':'—'))+'</td>'+(editable?'<td>'+button('Edit','cms-edit','data-index="'+i+'"','ghost')+'</td>':'')+'</tr>').join('');
+ const nav='<nav aria-label="CMS sections">'+menu+'</nav>';
+ return '<div class="cms-shell"><header class="cms-top"><img src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work"><h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2><div class="cms-columns"><section class="panel"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[cmsKind]?button('New record','cms-new','','ghost'):'')+'</div><div class="cms-scroll"><table><thead><tr><th>Record</th><th>Details</th>'+(editable?'<th>Action</th>':'')+'</tr></thead><tbody>'+records+'</tbody></table>'+(rows.length?'':msg('No records in this section.'))+'</div></section><section class="panel cms-editor">'+editor(cmsKind,cmsEditor)+'</section></div></div></div>';
+
 }
 function wireHeroVideo(){
  const v=$('hero-video'), button=$('hero-video-control');
@@ -193,27 +201,27 @@ async function reviewQuote(){
  booking.plan=v;
 }
 document.addEventListener('submit',async e=>{
- const f=e.target;if(!f.id)return;e.preventDefault();
+ const f=e.target,formId=f.getAttribute("id");if(!formId)return;e.preventDefault();
  const btn=f.querySelector('button[type=submit],button:not([type])');if(btn)btn.disabled=true;
  const x=Object.fromEntries(new FormData(f));
  try{
-  if(f.id==='home-search'){navigate('directory?q='+encodeURIComponent(x.q.trim()));return;}
-  if(f.id==='directory-filter'){search={...x,q:x.q.trim()};return await render();}
-  if(f.id==='blog-filter'){blogSearch=x;return await render();}
-  if(['login','register'].includes(f.id)){user=(await api(f.id,x)).user;navigate(user.role==='admin'?'cms':'profile');return;}
-  if(f.id==='insurance-quote'){quoteResult(await api('quote',x),$('quote-result'));return;}
-  if(f.id==='lookup'){const p=await api('lookup',x);$('lookup-result').innerHTML='<div class="notice-box"><strong>'+esc(p.name)+'</strong><p>'+esc(p.reference)+' · '+esc(p.plan)+' · '+esc(p.status)+'</p><p>'+esc(p.note)+'</p></div>';return;}
-  if(f.id==='reserve'){if(x.plan!==booking?.plan)throw Error('Review the current coverage and price first.');const c=await api('reserve',{slot:booking.slot,plan:x.plan,acceptExtra:x.acceptExtra==='on'});notify('Demo appointment saved. Estimated total: '+money(c.patient));navigate('bookings');return;}
-  if(f.id==='upload'){const g=new FormData(f);await api('upload',g);notify('Sample document saved to your demo profile.');return await render();}
-  if(f.id==='slot'){await api('slot',x);notify('Availability saved.');return await render();}
-  if(f.id==='contact'){const c=await api('contact',x);$('contact-result').innerHTML=msg('Sample enquiry saved: '+c.reference);return;}
-  if(f.id==='cms-save'){
+  if(formId==='home-search'){navigate('directory?q='+encodeURIComponent(x.q.trim()));return;}
+  if(formId==='directory-filter'){search={...x,q:x.q.trim()};return await render();}
+  if(formId==='blog-filter'){blogSearch=x;return await render();}
+  if(['login','register'].includes(formId)){user=(await api(formId,x)).user;navigate(user.role==='admin'?'cms':'profile');return;}
+  if(formId==='insurance-quote'){quoteResult(await api('quote',x),$('quote-result'));return;}
+  if(formId==='lookup'){const p=await api('lookup',x);$('lookup-result').innerHTML='<div class="notice-box"><strong>'+esc(p.name)+'</strong><p>'+esc(p.reference)+' · '+esc(p.plan)+' · '+esc(p.status)+'</p><p>'+esc(p.note)+'</p></div>';return;}
+  if(formId==='reserve'){if(x.plan!==booking?.plan)throw Error('Review the current coverage and price first.');const c=await api('reserve',{slot:booking.slot,plan:x.plan,acceptExtra:x.acceptExtra==='on'});notify('Demo appointment saved. Estimated total: '+money(c.patient));navigate('bookings');return;}
+  if(formId==='upload'){const g=new FormData(f);await api('upload',g);notify('Sample document saved to your demo profile.');return await render();}
+  if(formId==='slot'){await api('slot',x);notify('Availability saved.');return await render();}
+  if(formId==='contact'){const c=await api('contact',x);$('contact-result').innerHTML=msg('Sample enquiry saved: '+c.reference);return;}
+  if(formId==='cms-save'){
     const fields={...x,prior:x.prior==='on'};delete fields.id;delete fields.active;
     await api('cms',{kind:cmsKind,id:x.id,active:x.active==='on',fields});
     cmsEditor=null;await reload();notify('Saved to the database.');return await render();
   }
  }catch(e){
-  const area=f.id==='lookup'?$('lookup-result'):f.id==='insurance-quote'?$('quote-result'):null;
+  const area=formId==='lookup'?$('lookup-result'):formId==='insurance-quote'?$('quote-result'):null;
   if(area)area.innerHTML=msg(e.message);else notify(e.message);
  }finally{if(btn)btn.disabled=false;}
 });
@@ -239,9 +247,10 @@ document.addEventListener('click',async e=>{
    open(title,'<p>'+esc(d.answer||d.summary||d.content).replaceAll('\n','<br>')+'</p>'+chart+(d.method?msg(d.method):'')+(d.page?'<p class="hint">Source: '+esc(d.name)+' · page '+d.page+'</p>':''));
    return;
   }
-  if(a==='cms-kind'){cmsKind=id;cmsEditor=null;return render();}
+  if(a==='cms-menu'){open('CMS sections',document.querySelector('.cms-side').innerHTML);return;}
+  if(a==='cms-kind'){if(modal.open)modal.close();cmsKind=id;cmsEditor=null;return render();}
   if(a==='cms-new'){cmsEditor=null;return render();}
-  if(a==='cms-edit'){cmsEditor=cmsRows[Number(el.dataset.index)];return render();}
+  if(a==='cms-edit'){cmsEditor=cmsRows[Number(el.dataset.index)];await render();document.querySelector('.cms-editor input:not([type=hidden])')?.focus();return;}
  }catch(e){notify(e.message);}
 });
 addEventListener('hashchange',()=>{if(modal.open)modal.close();render().then(()=>{window.scrollTo(0,0);main.focus({preventScroll:true});});});
