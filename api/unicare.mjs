@@ -79,13 +79,15 @@ export async function handle(input) {
   const url = normalizeVercelURL(input.url);
   if (!url) return new Response('Not found.',{status:404});
   const req = new Request(url,input);
-  if (url.pathname!=='/index.html' && (ASSETS[url.pathname]||url.pathname==='/robots.txt')) return worker.fetch(req,{ASSETS,DB:null});
+  const incoming=new URL(input.url);
+  const PRODUCTION=process.env.VERCEL_ENV==='production' && (incoming.pathname!=='/api/unicare' || incoming.searchParams.has('__uc_path'));
+  if (url.pathname!=='/index.html' && (ASSETS[url.pathname]||['/robots.txt','/sitemap.xml'].includes(url.pathname))) return worker.fetch(req,{ASSETS,DB:null,PRODUCTION});
   let DB, databaseError=false;
   try { DB = await database(); }
   catch { databaseError=true; }
   if (!DB && url.pathname.startsWith('/api/')) return missing(req,databaseError);
   return worker.fetch(req, {
-    ASSETS, DB,
+    ASSETS, DB, PRODUCTION,
     UNICARE_ADMIN_PASSWORD: process.env.UNICARE_ADMIN_PASSWORD,
     UNICARE_TEST_PASSWORD: process.env.UNICARE_TEST_PASSWORD
   });

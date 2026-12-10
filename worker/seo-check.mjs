@@ -34,3 +34,16 @@ assert.match(home,/linkedin\.com\/company\/test-fixture-only/);
 assert.match(home,/rel="noopener noreferrer"/);
 assert.equal((await (await go('/api/catalog')).json()).articles.length,50);
 console.log('SEO/footer checks passed: clean direct routes, canonical metadata, icons, privacy, footer links, and CMS social controls.');
+const liveOrigin='https://unicare-seven.vercel.app';
+const rendered=(path,production=true,host=liveOrigin)=>worker.fetch(new Request(host+path),{...env,PRODUCTION:production});
+const map=await rendered('/sitemap.xml');
+assert.match(map.headers.get('content-type'),/^application\/xml/);
+assert.deepEqual([...((await map.text()).matchAll(/<loc>([^<]+)<\/loc>/g))].map(m=>m[1]),[liveOrigin+'/',liveOrigin+'/about']);
+assert.match(await (await rendered('/robots.txt')).text(),/Sitemap: https:\/\/unicare-seven.vercel.app\/sitemap.xml/);
+for(const path of ['/','/about','/cms','/profile','/?q=demo','/article/A01']){
+ const response=await rendered(path),indexable=['/','/about'].includes(path);
+ assert.equal(response.headers.get('x-robots-tag'),indexable?'index, follow':'noindex, nofollow');
+ assert.ok((await response.text()).includes('name="robots" content="'+(indexable?'index,follow':'noindex,nofollow')+'"'));
+}
+assert.equal((await rendered('/sitemap.xml',false)).status,404);
+assert.equal((await rendered('/sitemap.xml',true,origin)).status,404);

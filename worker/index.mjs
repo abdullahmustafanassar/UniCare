@@ -63,7 +63,7 @@ async function seed(db,env){
  const {a,docs,insurers,pages}=catalogSeed();
  const keys=[...a,...docs,...insurers,...articles.map((x,i)=>({id:'A'+String(i+1).padStart(2,'0'),kind:'article',data:{...x,active:true}})),...pages.map(([id,title,body])=>({id,kind:'page',data:{title,body,active:true}}))];
  for(let i=0;i<keys.length;i+=35)await db.batch(keys.slice(i,i+35).map(x=>db.prepare('INSERT OR IGNORE INTO records VALUES (?,?,?)').bind(x.kind,x.id,JSON.stringify(x.data))));
- for(const [id,role,display] of accounts){const pw=role==='admin'?env.UNICARE_ADMIN_PASSWORD:env.UNICARE_TEST_PASSWORD;if(typeof pw!=='string'||pw.length<16)continue;const salt=uid();await db.prepare('INSERT OR IGNORE INTO accounts(id,username,role,display,salt,secret,lookup) VALUES (?,?,?,?,?,?,?)').bind(id,id,role,display,salt,await hash(pw,salt),id==='demo-patient'?1:0).run()}
+ for(const [id,role,display] of accounts){const pw=role==='admin'?env.UNICARE_ADMIN_PASSWORD:env.UNICARE_TEST_PASSWORD;if(typeof pw!=='string'||pw.length<16)continue;const salt=uid();await db.prepare('INSERT OR IGNORE INTO accounts(id,username,role,display,salt,secret,lookup) VALUES (?,?,?,?,?,?,?)').bind(id,id,role,display,salt,await hash(pw,salt),0).run()}
  const first=Date.now()+86400000;
  const batch=[];
  for(const d of docs)for(let day=0;day<4;day++)for(const y of ['09:00','10:30','13:00']){
@@ -112,7 +112,18 @@ const HTML_HEADERS={'content-type':'text/html; charset=utf-8','x-robots-tag':'no
 async function sitePage(u,env){
  const assets=env.ASSETS??(typeof ASSETS==='undefined'?{}:ASSETS);
  const raw=u.pathname;
- if(raw==='/robots.txt')return new Response('User-agent: *\nDisallow: /\n',{headers:{'content-type':'text/plain; charset=utf-8','x-robots-tag':'noindex'}});
+ const canonicalOrigin='https://unicare-seven.vercel.app';
+ const publicPaths=['/','/about'];
+ const production=env.PRODUCTION===true && u.origin===canonicalOrigin;
+ if(raw==='/robots.txt'){
+  const rules=production?'Allow: /\nSitemap: '+canonicalOrigin+'/sitemap.xml':'Disallow: /';
+  return new Response('User-agent: *\n'+rules+'\n',{headers:{'content-type':'text/plain; charset=utf-8'}});
+ }
+ if(raw==='/sitemap.xml'){
+  if(!production)return new Response('Page not found.',{status:404,headers:{'x-robots-tag':'noindex'}});
+  const urls=publicPaths.map(path=>'<url><loc>'+canonicalOrigin+path+'</loc></url>').join('');
+  return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+urls+'</urlset>',{headers:{'content-type':'application/xml; charset=utf-8'}});
+ }
  if(raw!=='/index.html'&&assets[raw]){
   const [type,a]=assets[raw];
   return new Response(from64(a),{headers:{'content-type':type,'cache-control':raw.startsWith('/favicon')||raw==='/apple-touch-icon.png'?'public, max-age=3600':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
@@ -146,8 +157,10 @@ async function sitePage(u,env){
  }
  const links=social.filter(x=>x.active&&socialUrl(x.network,x.url)).map(x=>'<a href="'+escapeHTML(socialUrl(x.network,x.url))+'" target="_blank" rel="noopener noreferrer">'+escapeHTML(x.network)+'</a>').join('');
  const values={TITLE:escapeHTML(heading+' | UniCare Egypt'),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:links?'<div class="footer-social-links">'+links+'</div>':'<p>Official profiles will be listed here when available.</p>',YEAR:new Date().getUTCFullYear()};
+ const indexable=production && publicPaths.includes(raw) && !u.search && status===200;
+ values.ROBOTS=indexable?"index,follow":"noindex,nofollow";
  const html=new TextDecoder().decode(from64(assets['/index.html'][1])).replace(/%%([A-Z_]+)%%/g,(_,k)=>values[k]??'');
- return new Response(html,{status,headers:HTML_HEADERS});
+ return new Response(html,{status,headers:{...HTML_HEADERS,"x-robots-tag":indexable?"index, follow":"noindex, nofollow"}});
 }
 
 export default {async fetch(req,env){
@@ -238,7 +251,7 @@ export default {async fetch(req,env){
   }
   if(path==='/api/consent'&&m==='POST'){require('patient');const b=await body();await db.prepare('UPDATE accounts SET lookup=? WHERE id=?').bind(b.allow===true?1:0,a.id).run();await audit(db,a,'lookup consent changed',a.id);return json({ok:true});}
   if(path==='/api/lookup'&&m==='POST'){
-   require('insurer','admin');const b=await body();
+   require('insurer');const b=await body();
    if(b.id!=='UC-DEMO-0001')bad('Only the fictional identifier UC-DEMO-0001 is accepted. Never enter a real national ID.');
    await audit(db,a,'sample ID lookup','demo-patient');
    const p=await db.prepare("SELECT id,display,lookup FROM accounts WHERE id='demo-patient' AND role='patient' AND active=1").first();
