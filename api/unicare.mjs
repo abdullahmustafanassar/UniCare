@@ -1,3 +1,5 @@
+import {pbkdf2, randomUUID} from 'node:crypto';
+import {promisify} from 'node:util';
 import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import worker, {previewCatalog} from '../worker/index.mjs';
@@ -25,10 +27,34 @@ export async function migrate(DB, path = join(root, 'drizzle', '0000_unicare.sql
   const sql = readFileSync(path, 'utf8').split('--> statement-breakpoint').map(s=>s.trim()).filter(Boolean);
   if (sql.length) await DB.batch(sql.map(s=>DB.prepare(s)));
 }
+const derivePassword = promisify(pbkdf2);
+
+// Server-controlled rotation for the seeded Vercel demo administrator only.
+// A monotonic version prevents an older deployment from restoring an old password.
+export async function rotateDemoAdmin(DB, env = process.env) {
+  const version = Number(env.UNICARE_ADMIN_PASSWORD_VERSION);
+  const password = env.UNICARE_ADMIN_PASSWORD;
+  if (!Number.isSafeInteger(version) || version < 1 ||
+      typeof password !== 'string' || password.length < 16 ||
+      password.length > 100 || password.trim() !== password) return;
+  const versionSQL = "COALESCE((SELECT json_extract(data,'$.version') FROM records WHERE kind='internal' AND id='demo-admin-password-version'),0)";
+  const prior = await DB.prepare('SELECT '+versionSQL+' AS version').first();
+  if (prior.version >= version) return;
+  const salt = randomUUID();
+  const secret = (await derivePassword(password, salt, 100000, 32, 'sha256')).toString('hex');
+  const changed = versionSQL + ' < ?';
+  await DB.batch([
+    DB.prepare("INSERT INTO accounts(id,username,role,display,salt,secret) SELECT 'demo-admin','demo-admin','admin','UniCare Demo Admin',?,? WHERE "+changed+
+      " ON CONFLICT(id) DO UPDATE SET salt=excluded.salt, secret=excluded.secret WHERE accounts.role='admin' AND accounts.username='demo-admin'").bind(salt,secret,version),
+    DB.prepare("DELETE FROM sessions WHERE account_id='demo-admin' AND "+changed).bind(version),
+    DB.prepare("INSERT INTO records(kind,id,data) SELECT 'internal','demo-admin-password-version',? WHERE "+changed+
+      " ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data").bind(JSON.stringify({version}),version),
+  ]);
+}
 async function database() {
   if (db === undefined) db = hostedDatabase();
   if (!db) return null;
-  if (!init) init = migrate(db).catch(e => {init = null; throw e});
+  if (!init) init = migrate(db).then(() => rotateDemoAdmin(db)).catch(e => {init = null; throw e});
   await init;
   return db;
 }

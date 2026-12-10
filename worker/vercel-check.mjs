@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {handle, normalizeVercelURL, migrate} from '../api/unicare.mjs';
+import {handle, normalizeVercelURL, migrate, rotateDemoAdmin} from '../api/unicare.mjs';
 import {sqliteAdapter} from './turso.mjs';
 import worker from './index.mjs';
 
@@ -29,4 +29,17 @@ assert.equal(login.status,200);
 const cookie=login.headers.get('set-cookie').split(';')[0];
 const cms=await worker.fetch(rq('/api/cms?kind=article','GET',undefined,{cookie}),env);
 assert.equal((await cms.json()).rows.length,50);
+const newAdminPassword='fixture-rotated-admin-password';
+const patientBefore=await DB.prepare("SELECT salt,secret FROM accounts WHERE id='demo-patient'").first();
+const signIn=password=>worker.fetch(rq('/api/login','POST',JSON.stringify({username:'demo-admin',password}),{'content-type':'application/json','origin':'https://demo.example'}),env);
+await rotateDemoAdmin(DB,{UNICARE_ADMIN_PASSWORD_VERSION:'2',UNICARE_ADMIN_PASSWORD:newAdminPassword});
+assert.equal((await worker.fetch(rq('/api/cms?kind=article','GET',undefined,{cookie}),env)).status,401);
+assert.equal((await signIn(env.UNICARE_ADMIN_PASSWORD)).status,401);
+const rotated=await signIn(newAdminPassword);
+assert.equal(rotated.status,200);
+const rotatedCookie=rotated.headers.get('set-cookie').split(';')[0];
+await rotateDemoAdmin(DB,{UNICARE_ADMIN_PASSWORD_VERSION:'2',UNICARE_ADMIN_PASSWORD:newAdminPassword});
+await rotateDemoAdmin(DB,{UNICARE_ADMIN_PASSWORD_VERSION:'1',UNICARE_ADMIN_PASSWORD:env.UNICARE_ADMIN_PASSWORD});
+assert.equal((await worker.fetch(rq('/api/cms?kind=article','GET',undefined,{cookie:rotatedCookie}),env)).status,200);
+assert.deepEqual(await DB.prepare("SELECT salt,secret FROM accounts WHERE id='demo-patient'").first(),patientBefore);
 console.log('Vercel routing, read-only fallback, migration, database login and CMS checks passed.');

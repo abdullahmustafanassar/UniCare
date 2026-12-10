@@ -47,4 +47,6 @@ The original ChatGPT Sites demo receives a Cloudflare `DB` binding automatically
 3. Set distinct, randomly generated test passwords (at least 16 characters) as `UNICARE_ADMIN_PASSWORD` and `UNICARE_TEST_PASSWORD` before the first database-backed request. The hosted ChatGPT demo passwords are not reused. Enable Vercel Deployment Protection or another access gate before sharing any admin-enabled deployment.
 4. Redeploy after setting or changing environment variables. The link should browse in read-only mode when no database is configured; sign-in, reservations, uploads and admin editing require the database.
 
+To rotate the seeded Vercel demo administrator's password, set a new sensitive `UNICARE_ADMIN_PASSWORD` and set or increase the positive integer `UNICARE_ADMIN_PASSWORD_VERSION` in Production before redeploying. Rotation invalidates that administrator's existing sessions, not patient or doctor sessions. Changing the password without increasing the version does not rotate a previously seeded account.
+
 Use `npm ci` and `npm test` for the Vercel adapter tests in addition to the existing demo checks.
