@@ -99,11 +99,45 @@ function slotDialog(slot,doctor,day,time){
 function login(){return mast('Private demo access','Sign in to UniCare','Use test credentials only. Do not reuse a personal password.')+section('<div class="two"><div class="panel"><h2>Sign in</h2><form id="login" class="stack">'+field('Demo username',inp('username','','required autocomplete="username" placeholder="demo-patient"'))+field('Demo password',inp('password','','required type="password" autocomplete="current-password"'))+'<button class="btn">Sign in</button></form></div><div class="panel soft"><h2>Test accounts</h2><p>Patient: <strong>demo-patient</strong><br>Doctor: <strong>demo-doctor</strong><br>Insurance reviewer: <strong>demo-insurance</strong><br>Enter the demo password supplied by the site administrator.</p><p>Don’t have a test login?</p>'+link('Register a test account','register','secondary')+'</div></div>')}
 function register(){return mast('Private demo access','Register a test account','Use a fictitious username. We do not collect names, emails or national IDs.')+section('<form id="register" class="panel form-box stack">'+field('Test username',inp('username','','required pattern="demo-[a-z][a-z0-9-]{2,30}" placeholder="demo-cobalt"'))+field('Account type',sel('role',opt('patient','Patient')+opt('doctor','Doctor')))+field('Unique demo password',inp('password','','required type="password" minlength="16" maxlength="100" autocomplete="new-password"'))+'<p class="hint">Use a password created for this demo, not a personal password.</p><button class="btn">Register demo account</button></form>')}
 const signin=(name)=>mast('Private demo access',name,'Sign in with a test account to continue.')+section(link('Sign in','login'));
+const profileLabels={avatar:'Main portrait',district:'Residential district',contact:'Contact channel',emergency:'Emergency contact',ageBand:'Age group',allergies:'Allergy summary',medicines:'Medication summary',history:'Visit history',qualification:'Qualification',credentialStatus:'Credential review',consultation:'Consultation format',plan:'Assigned plan',status:'Membership status',period:'Benefit period'};
+const benefitLabels={company:'Assigned company',plan:'Insurance plan',member:'Synthetic membership reference',status:'Effective status',start:'Effective from',end:'Effective through',benefit:'Coverage estimate',limit:'Benefit limits',exclusions:'Exclusions',preapproval:'Prior approval',outside:'Out-of-network rule'};
+function profileFacts(values,labels){
+ return '<dl class="profile-facts">'+Object.entries(labels).map(([k,label])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(values[k]||'Not supplied')+'</dd></div>').join('')+'</dl>';
+}
+function dataTable(headings,rows,label){
+ const head=headings.map(h=>'<th scope="col">'+esc(h)+'</th>').join('');
+ return '<div class="data-scroll" role="region" tabindex="0" aria-label="'+esc(label)+'"><table><caption>'+esc(label)+'</caption><thead><tr>'+head+'</tr></thead><tbody>'+rows.map(cells=>'<tr><th scope="row">'+cells[0]+'</th>'+cells.slice(1).map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+}
+function documentTable(detail,admin){
+ const cats={report:'Visit report',lab:'Lab result',credential:'Professional credential'};
+ if(!detail.documents.length)return msg('No sample documents on file.');
+ const heads=['Document','Category','Added','Format'];if(!admin)heads.push('Action');
+ return dataTable(heads,detail.documents.map(d=>{
+  const cells=[esc(d.name),esc(cats[d.template]||'Sample document'),esc(d.created.slice(0,10)),'Sample text'];
+  if(!admin)cells.push(button('View sample document','view-doc','data-id="'+esc(d.id)+'"','ghost'));
+  return cells;
+ }),'Document register');
+}
+function profileCard(detail,admin){
+ const {values,role,editable}=detail;
+ const image=img('/avatar-'+values.avatar.toLowerCase()+'.svg','Fictional '+role+' portrait for '+detail.display,'width="80" height="80"');
+ const controls=editable.map(k=>{
+  const options=detail.choices[k].map(v=>opt(v,k==='plan'?(db.insurers.find(i=>i.id===v)?.plan||'Unavailable plan'):v,values[k])).join('');
+  return field(profileLabels[k],sel(k,opt('','Not supplied',values[k])+options));
+ }).join('');
+ const primary=Object.fromEntries(Object.entries(profileLabels).filter(([k])=>Object.hasOwn(values,k)&&!['avatar','plan','status','period'].includes(k)));
+ const affiliations=detail.affiliations.map(x=>esc(x.specialty)+' · '+esc(x.facility)+'<br>Next available: '+esc(x.next)).join('<br>');
+ return '<article class="panel profile-card"><div class="portrait-heading">'+image+'<div>'+subgroup('Synthetic profile')+'<h2>'+esc(detail.display)+'</h2><p>'+esc(role)+'</p></div></div>'+profileFacts(values,primary)+(role==='doctor'?'<h3>Clinical affiliations</h3><p>'+(affiliations||'No linked directory listing.')+'</p>':'')+(role==='patient'?'<h3>Assigned insurance</h3>'+(detail.coverage?profileFacts(detail.coverage,benefitLabels):msg('No insurance company or plan assigned.'))+'<p class="hint">Fictional benefits. Booking quotes remain independent demo estimates.</p>':'')+
+ '<details><summary>Edit sample details</summary><form id="private-profile" class="stack">'+controls+'<button class="btn">Save profile details</button></form></details>'+(admin?'<h3>Document metadata</h3>'+documentTable(detail,true):'')+'</article>';
+}
+
 async function profile(){
  if(!user)return signin('My profile');
  const p=await api('profile');
  const canDoc=['patient','doctor'].includes(user.role);
- return mast('Account profile',p.user.display,'Role: '+p.user.role+' · Private demo account')+section('<div class="actions">'+link('View reservations','bookings','secondary')+(['patient','doctor'].includes(user.role)?link('Health record tools','health','secondary'):'')+(user.role==='admin'?link('Open Admin CMS','cms','secondary'):'')+button('Sign out','logout','','ghost')+'</div><div class="section two">'+(canDoc?'<article class="panel"><h2>Reports and documents</h2>'+ (p.documents.map(d=>'<div class="entry"><strong>'+esc(d.name)+'</strong><p>'+esc(d.created.slice(0,10))+'</p>'+button('View sample document','view-doc','data-id="'+d.id+'"','ghost')+'</div>').join('')||msg('No documents have been added.'))+'</article><article class="panel soft"><h2>Upload a sample document</h2><p>Download a UniCare template, then upload that unchanged file. Real health records, scans and credential files are rejected.</p><div class="actions">'+['report','lab','credential'].map(k=>'<a href="/api/template?kind='+k+'" download>'+k+' sample</a>').join('')+'</div><form id="upload" class="stack">'+field('Sample template',sel('kind',opt('report','Report')+opt('lab','Lab result')+opt('credential','Doctor credential')))+field('Choose sample file','<input type="file" name="file" accept=".txt" required>')+'<button class="btn">Upload sample file</button></form></article>':'')+'</div>'+
+ const detail=canDoc?await api('profile-detail'):null;
+ const categories=user.role==='doctor'?['credential']:['report','lab'];
+ return mast('Account profile',p.user.display,'Role: '+p.user.role+' · Private demo account')+section('<div class="actions">'+link('View reservations','bookings','secondary')+(['patient','doctor'].includes(user.role)?link('Health record tools','health','secondary'):'')+(user.role==='admin'?link('Open Admin CMS','cms','secondary'):'')+button('Sign out','logout','','ghost')+'</div>'+(detail?profileCard(detail,false):'')+'<div class="section two">'+(canDoc?'<article class="panel"><h2>Reports and documents</h2>'+documentTable(detail,false)+'</article><article class="panel soft"><h2>Upload a sample document</h2><p>Download a UniCare template, then upload that unchanged file. Real health records, scans and credential files are rejected.</p><div class="actions">'+categories.map(k=>'<a href="/api/template?kind='+k+'" download>'+k+' sample</a>').join('')+'</div><form id="upload" class="stack">'+field('Sample template',sel('kind',categories.map(k=>opt(k,{report:'Visit report',lab:'Lab result',credential:'Professional credential'}[k])).join('')))+field('Choose sample file','<input type="file" name="file" accept=".txt" required>')+'<button class="btn">Upload sample file</button></form></article>':'')+'</div>'+
  (user.role==='patient'?'<div class="two">'+panel('Insurance lookup consent','<p>Allow the demo insurer to see your limited coverage profile. This does not share your documents.</p>'+button(p.user.lookup?'Revoke sample consent':'Grant sample consent','consent','data-allow="'+(!p.user.lookup)+'"'))+panel('Health snapshot','<p>Use the reports panel to upload a sample lab or visit note. The sample medical blog explains how to prepare and understand records.</p>'+link('Browse medical blog','blog','secondary'))+'</div>':'')+
  (user.role==='doctor'?'<article class="panel"><h2>My availability</h2>'+(p.doctors.length?'<form class="stack form-box" id="slot">'+field('Doctor profile',sel('doctor',p.doctors.map(d=>opt(d.id,d.display)).join('')))+field('Date',inp('date','','type="date" required'))+field('Time',inp('time','10:30','type="time" required'))+'<button class="btn">Publish a test slot</button></form>':'<p>Link this demo account to a doctor profile from the CMS first.</p>')+'</article>':''));
 }
@@ -142,11 +176,11 @@ const cmsFields={
  social:[['network','Platform',['Facebook','Instagram','LinkedIn','YouTube','X','TikTok']],['url','Official HTTPS profile URL']],
  article:[['title','Article title'],['category','Category'],['summary','Summary','long'],['body','Article body','long'],['source','Reference URL']]
 };
-const cmsKinds=[['facility','Hospitals & clinics'],['doctor','Doctors'],['account','Patients, doctors & users'],['insurer','Insurers'],['page','Website pages'],['social','Social links'],['article','Blog articles'],['contact','Contact requests'],['audit','Audit log']];
+const cmsKinds=[['facility','Hospitals & clinics'],['doctor','Doctors'],['account','Patients, doctors & users'],['insurer','Insurers'],['page','Website pages'],['social','Social links'],['article','Blog articles'],['contact','Contact requests'],['audit','Audit log'],['claim','Reservation and claim status']];
 function editor(kind,b){
  if(kind==='account'){
   if(!b)return '<p>Select a demo account to enable or disable it. Users create test accounts through registration.</p>';
-  return '<form id="cms-save" class="stack"><h3>Manage '+esc(b.username)+'</h3><p>Role: '+esc(b.role)+'</p><input type="hidden" name="id" value="'+esc(b.id)+'">'+checkLine('active','Account is active',!!b.active)+'<button class="btn">Save account status</button></form>';
+  return (b.detail?profileCard(b.detail,true):'')+'<form id="cms-save" class="stack"><h3>Manage '+esc(b.username)+'</h3><p>Role: '+esc(b.role)+'</p><input type="hidden" name="id" value="'+esc(b.id)+'">'+checkLine('active','Account is active',!!b.active)+'<button class="btn">Save account status</button></form>';
  }
  if(!cmsFields[kind])return '<p>This view is read-only.</p>';
  const fields=cmsFields[kind].map(([k,label,type])=>type==='check'?checkLine(k,label,b?.[k]):field(label, type==='long'?'<textarea name="'+k+'" maxlength="3500">'+esc(b?.[k])+'</textarea>':Array.isArray(type)?sel(k,listOpt(type,b?.[k])):inp(k,b?.[k],type==='number'?'type="number" min="0" max="10000"':'maxlength="350"'))).join('');
@@ -158,14 +192,32 @@ async function cms(){
  const {rows}=await api('cms?kind='+cmsKind);cmsRows=rows;
  const title=x=>x.name||x.display||x.title||x.topic||x.event||x.id;
  const editable=!!cmsFields[cmsKind]||cmsKind==='account';
- const groups=[['Directory',['facility','doctor','insurer']],['Publishing',['page','article','social']],['Administration',['account','contact','audit']]];
+ const groups=[['Directory',['facility','doctor','insurer']],['Publishing',['page','article','social']],['Administration',['account','contact','audit','claim']]];
  const labels=Object.fromEntries(cmsKinds);
  const menu=groups.map(([group,kinds])=>'<details open><summary>'+group+'</summary>'+kinds.map(id=>button(labels[id],'cms-kind','data-id="'+id+'" aria-pressed="'+(id===cmsKind)+'"','cms-section')).join('')+'</details>').join('');
  const counts=[['Published facilities',db.facilities.length],['Listed doctors',db.doctors.length],['Published articles',db.articles.length]];
  const metrics=counts.map(([label,count])=>'<div><span>'+label+'</span><strong>'+count+'</strong></div>').join('');
- const records=rows.map((x,i)=>'<tr><th scope="row">'+esc(title(x))+'</th><td>'+esc(x.type||x.role||x.subject||x.created||(x.active===false||x.active===0?'Inactive':x.active?'Published':'—'))+'</td>'+(editable?'<td>'+button('Edit','cms-edit','data-index="'+i+'"','ghost')+'</td>':'')+'</tr>').join('');
+ const state=x=>x.active?'Active':'Inactive';
+ const unavailable='—';
+ const columns={
+  facility:[['Facility',title],['Type',x=>x.type],['Governorate',x=>x.region],['Specialty',x=>x.specialty],['Fee (EGP)',x=>x.fee],['Status',state]],
+  doctor:[['Doctor',title],['Specialty',x=>x.specialty],['Facility',x=>db.facilities.find(f=>f.id===x.facility)?.name],['Account',x=>x.account?'Linked':'Unlinked'],['Status',state]],
+  account:[['Account',x=>x.display],['Role',x=>x.role],['Access',state],['Insurer',x=>x.company],['Plan',x=>x.plan],['Membership',x=>x.assignmentStatus]],
+  insurer:[['Company',title],['Plan',x=>x.plan],['Listed network facilities',x=>db.facilities.filter(f=>f.net?.includes(Number(x.id))).length],['Status',state]],
+  article:[['Title',title],['Category',x=>x.category],['Source',x=>{try{return new URL(x.source).hostname}catch{return ''}}],['Reviewed',x=>x.reviewedAt],['Status',state]],
+  page:[['Page',title],['Route',x=>({home:'/',about:'/about',contact:'/contact'})[x.id]],['Content length',x=>String(x.body||'').length],['Status',state]],
+  social:[['Platform',x=>x.network],['Profile URL',x=>x.url],['Status',state]],
+  contact:[['Request',x=>x.topic],['Received',x=>x.created],['Status',x=>x.status]],
+  audit:[['Event',x=>x.event],['Date',x=>x.created?.slice(0,10)],['Time (UTC)',x=>x.created?.slice(11,19)]],
+  claim:[['Facility',x=>x.facilityName],['Visit date',x=>x.date],['Reservation',x=>x.reservation],['Approval',x=>x.approval],['Claim',x=>x.claim],['Sample plan',x=>x.plan]]
+ }[cmsKind];
+ const headers=columns.map(([name])=>name);if(editable)headers.push('Action');
+ const records=dataTable(headers,rows.map((x,i)=>{
+  const cells=columns.map(([,read])=>esc(read(x)??unavailable));
+  if(editable)cells.push(button('Edit','cms-edit','data-index="'+i+'"','ghost'));return cells;
+ }),labels[cmsKind]);
  const nav='<nav aria-label="CMS sections">'+menu+'</nav>';
- return '<div class="cms-shell"><header class="cms-top"><img src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work"><h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2><div class="cms-columns"><section class="panel"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[cmsKind]?button('New record','cms-new','','ghost'):'')+'</div><div class="cms-scroll"><table><thead><tr><th>Record</th><th>Details</th>'+(editable?'<th>Action</th>':'')+'</tr></thead><tbody>'+records+'</tbody></table>'+(rows.length?'':msg('No records in this section.'))+'</div></section><section class="panel cms-editor">'+editor(cmsKind,cmsEditor)+'</section></div></div></div>';
+ return '<div class="cms-shell"><header class="cms-top"><img src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work"><h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2><div class="cms-columns"><section class="panel"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[cmsKind]?button('New record','cms-new','','ghost'):'')+'</div><div class="cms-scroll">'+records+(rows.length?'':msg('No records in this section.'))+'</div></section><section class="panel cms-editor">'+editor(cmsKind,cmsEditor)+'</section></div></div></div>';
 
 }
 function wireHeroVideo(){
@@ -210,11 +262,16 @@ document.addEventListener('submit',async e=>{
   if(formId==='blog-filter'){blogSearch=x;return await render();}
   if(['login','register'].includes(formId)){user=(await api(formId,x)).user;navigate(user.role==='admin'?'cms':'profile');return;}
   if(formId==='insurance-quote'){quoteResult(await api('quote',x),$('quote-result'));return;}
-  if(formId==='lookup'){const p=await api('lookup',x);$('lookup-result').innerHTML='<div class="notice-box"><strong>'+esc(p.name)+'</strong><p>'+esc(p.reference)+' · '+esc(p.plan)+' · '+esc(p.status)+'</p><p>'+esc(p.note)+'</p></div>';return;}
+  if(formId==='lookup'){const p=await api('lookup',x);$('lookup-result').innerHTML='<div class="notice-box"><strong>'+esc(p.name)+'</strong><p>'+esc(p.reference)+' · '+esc(p.company||'No company assigned')+' · '+esc(p.plan)+' · '+esc(p.status)+'</p><p>'+esc(p.note)+'</p></div>';return;}
   if(formId==='reserve'){if(x.plan!==booking?.plan)throw Error('Review the current coverage and price first.');const c=await api('reserve',{slot:booking.slot,plan:x.plan,acceptExtra:x.acceptExtra==='on'});notify('Demo appointment saved. Estimated total: '+money(c.patient));navigate('bookings');return;}
   if(formId==='upload'){const g=new FormData(f);await api('upload',g);notify('Sample document saved to your demo profile.');return await render();}
   if(formId==='slot'){await api('slot',x);notify('Availability saved.');return await render();}
   if(formId==='contact'){const c=await api('contact',x);$('contact-result').innerHTML=msg('Sample enquiry saved: '+c.reference);return;}
+  if(formId==='private-profile'){
+   const admin=user.role==='admin',path='profile-detail'+(admin?'?account='+encodeURIComponent(cmsEditor.id):'');
+   const changed=Object.fromEntries(Object.entries(x).filter(([k,v])=>v!==Array.from(f.elements[k].options).find(o=>o.defaultSelected)?.value));
+   await api(path,changed);if(admin)cmsEditor={...cmsEditor,detail:await api(path)};await render();notify('Profile details saved.');return;
+  }
   if(formId==='cms-save'){
     const fields={...x,prior:x.prior==='on'};delete fields.id;delete fields.active;
     await api('cms',{kind:cmsKind,id:x.id,active:x.active==='on',fields});
@@ -250,7 +307,7 @@ document.addEventListener('click',async e=>{
   if(a==='cms-menu'){open('CMS sections',document.querySelector('.cms-side').innerHTML);return;}
   if(a==='cms-kind'){if(modal.open)modal.close();cmsKind=id;cmsEditor=null;return render();}
   if(a==='cms-new'){cmsEditor=null;return render();}
-  if(a==='cms-edit'){cmsEditor=cmsRows[Number(el.dataset.index)];await render();document.querySelector('.cms-editor input:not([type=hidden])')?.focus();return;}
+  if(a==='cms-edit'){cmsEditor=cmsRows[Number(el.dataset.index)];if(cmsKind==='account'&&['patient','doctor'].includes(cmsEditor.role))cmsEditor={...cmsEditor,detail:await api('profile-detail?account='+encodeURIComponent(cmsEditor.id))};await render();document.querySelector('.cms-editor input:not([type=hidden])')?.focus();return;}
  }catch(e){notify(e.message);}
 });
 addEventListener('hashchange',()=>{if(modal.open)modal.close();render().then(()=>{window.scrollTo(0,0);main.focus({preventScroll:true});});});

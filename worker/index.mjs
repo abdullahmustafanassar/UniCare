@@ -2,7 +2,7 @@ import {providers as initialProviders,plans as initialPlans} from '../public/eng
 import {articles} from '../public/blog-seed.mjs';
 import {legacy} from './blog-legacy.mjs';
 import {facilityDetails} from '../public/facility-seed.mjs';
-const json=(o,status=200,h={})=>Response.json(o,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff',...h}});
+const json=(o,status=200,h={})=>Response.json(o,{status,headers:{'x-robots-tag':'noindex, nofollow','cache-control':'no-store','x-content-type-options':'nosniff',...h}});
 const list=async (db,kind)=>(await db.prepare('SELECT id,data FROM records WHERE kind=? ORDER BY id').bind(kind).all()).results.map(r=>({...JSON.parse(r.data),id:r.id}));
 const entry=async(db,k,id)=>{const r=await db.prepare('SELECT data FROM records WHERE kind=? AND id=?').bind(k,id).first();return r?{...JSON.parse(r.data),id}:null};
 const save=(db,k,id,data)=>db.prepare('INSERT INTO records(kind,id,data) VALUES (?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').bind(k,id,JSON.stringify(data)).run();
@@ -58,6 +58,70 @@ async function refreshEditorial(db){
  for(let i=0;i<updates.length;i+=25)await db.batch(updates.slice(i,i+25));
  await save(db,'internal',editorialMarker,{date:'2026-12-09'});
 }
+const profileChoices={
+ avatar:['Harbor','Sage','Coral','Indigo'],
+ district:['Harbor district (sample)','Garden district (sample)'],
+ contact:['Harbor desk · contact-a@example.invalid','Garden desk · contact-b@example.invalid'],
+ emergency:['Sample caregiver A · emergency-a@example.invalid','Sample caregiver B · emergency-b@example.invalid'],
+ ageBand:['Adult (sample)','Older adult (sample)'],
+ allergies:['No allergies listed in example','Sample allergy flag'],
+ medicines:['No medicines listed in example','Example medication review pending'],
+ history:['No history listed in example','Sample follow-up visit'],
+ qualification:['Demo medical degree','Demo specialty training'],
+ credentialStatus:['Sample credential on file','Sample verification pending'],
+ consultation:['On-site (sample)','Virtual (sample)'],
+ status:['Active','Pending','Suspended'],
+ period:['2026-01-01 / 2026-12-31','2027-01-01 / 2027-12-31'],
+ plan:['0','1','2']
+};
+const patientKeys=['avatar','district','contact','emergency','ageBand','allergies','medicines','history','plan','status','period'];
+const doctorKeys=['avatar','district','contact','qualification','credentialStatus','consultation'];
+const clinicalKeys=['allergies','medicines','history'];
+const coverageKeys=['plan','status','period'];
+function allowedProfileKeys(role,admin){
+ const keys=role==='doctor'?doctorKeys:patientKeys;
+ return keys.filter(k=>admin?!clinicalKeys.includes(k):!coverageKeys.includes(k)&&k!=='credentialStatus');
+}
+async function migrateProfiles(db){
+ if(await entry(db,'internal','sample-profiles-v1'))return;
+ const insert=(id,role,values)=>db.prepare("INSERT OR IGNORE INTO records(kind,id,data) SELECT 'private-profile',id,? FROM accounts WHERE id=? AND role=?").bind(JSON.stringify(values),id,role);
+ await db.batch([
+  insert('demo-patient','patient',Object.fromEntries(patientKeys.map(k=>[k,k==='plan'?'1':profileChoices[k][0]]))),
+  insert('demo-doctor','doctor',Object.fromEntries(doctorKeys.map(k=>[k,k==='avatar'?'Sage':profileChoices[k][0]]))),
+  db.prepare("INSERT OR IGNORE INTO documents SELECT 'seed-doctor-credential',id,'credential','Sample professional credential',?,? FROM accounts WHERE id='demo-doctor' AND role='doctor'").bind(template.credential,new Date().toISOString()),
+  db.prepare("INSERT OR IGNORE INTO records VALUES ('internal','sample-profiles-v1','{}')")
+ ]);
+}
+async function assignedCoverage(db,target,record){
+ if(!record.plan)return null;
+ const insurer=await entry(db,'insurer',record.plan);
+ const [start,end]=(record.period||'').split(' / '),today=new Date().toISOString().slice(0,10);
+ const status=!insurer?.active?'Plan unavailable':!start?'Dates pending':today<start?'Upcoming':today>end?'Expired':record.status||'Pending';
+ return {company:insurer?.name||'Unavailable',plan:insurer?.plan||'Unavailable',status,start,end,
+  member:'SAMPLE-'+(await tokenKey('demo-membership:'+target.id)).slice(0,8).toUpperCase(),
+  benefit:'Listed in-network appointment: estimated 80% plan share; 20% patient share.',
+  limit:'Estimate covers one listed consultation. No annual benefit balance is tracked.',
+  exclusions:'Tests, medicines, procedures and real claims are outside the demo.',
+  preapproval:'Required for facilities flagged for prior approval.',
+  outside:'Full facility fee plus the displayed EGP 120 sample surcharge, or choose self-pay.'};
+}
+async function privateDetail(db,target,admin){
+ const stored=await entry(db,'private-profile',target.id)||{};
+ const editable=allowedProfileKeys(target.role,admin);
+ const keys=(target.role==='doctor'?doctorKeys:patientKeys).filter(k=>!admin||!clinicalKeys.includes(k));
+ const values=Object.fromEntries(keys.map(k=>[k,stored[k]||'']));
+ if(!values.avatar)values.avatar=profileChoices.avatar[parseInt((await tokenKey(target.id)).slice(0,2),16)%4];
+ const docs=await db.prepare('SELECT id,name,template,created FROM documents WHERE account=? ORDER BY created DESC').bind(target.id).all();
+ const doctors=target.role==='doctor'?(await list(db,'doctor')).filter(d=>d.account===target.id):[];
+ const facilities=doctors.length?await list(db,'facility'):[];
+ const affiliations=await Promise.all(doctors.map(async d=>{
+  const next=await db.prepare("SELECT date,time FROM slots WHERE doctor=? AND date>=? AND NOT EXISTS(SELECT 1 FROM bookings WHERE slot=slots.id AND state<>'Cancelled') ORDER BY date,time LIMIT 1").bind(d.id,new Date().toISOString().slice(0,10)).first();
+  return {specialty:d.specialty,facility:facilities.find(f=>f.id===d.facility)?.name||'Unavailable',next:next?next.date+' · '+next.time+' Cairo local time':'No upcoming openings'};
+ }));
+ return {display:target.display,role:target.role,values,editable,choices:profileChoices,affiliations,coverage:target.role==='patient'?await assignedCoverage(db,target,stored):null,
+ documents:docs.results.map(d=>admin?{name:d.name,template:d.template,created:d.created}:d)};
+}
+
 async function seed(db,env){
  if(await entry(db,'internal','seed-v2')){await refreshEditorial(db);return;}
  const {a,docs,insurers,pages}=catalogSeed();
@@ -173,7 +237,7 @@ export default {async fetch(req,env){
   if(m==='POST'&&req.headers.get('origin')&&req.headers.get('origin')!==u.origin)bad('Cross-site request rejected.',403);
   if(Number(req.headers.get('content-length')??'0')>24000)bad('Request is too large.',413);
   const db=env.DB;
-  if(!seeded)seeded=seed(db,env).catch(e=>{seeded=null;throw e});await seeded;
+  if(!seeded)seeded=seed(db,env).then(()=>migrateProfiles(db)).catch(e=>{seeded=null;throw e});await seeded;
   const a=await auth(db,req);
   const require=(...roles)=>{if(!a)bad('Sign in with a demo account first.',401);if(!roles.includes(a.role))bad('This action needs a different demo role.',403);return a;};
   const body=()=>req.json().catch(()=>bad('Invalid request.'));
@@ -244,6 +308,21 @@ export default {async fetch(req,env){
    const q=await db.prepare('UPDATE bookings SET state=?,data=? WHERE id=? AND state=? AND data=?').bind(status,JSON.stringify(p),b.id,r.state,r.data).run();
    if(!q.meta.changes)bad('Booking changed. Refresh and retry.',409);await audit(db,a,b.action,b.id);return json({ok:true});
   }
+  if(path==='/api/profile-detail'){
+   const admin=a?.role==='admin';
+   require('patient','doctor','admin');
+   const id=admin?u.searchParams.get('account'):a.id;
+   const target=await db.prepare("SELECT id,display,role FROM accounts WHERE id=? AND role IN ('patient','doctor')").bind(id||'').first();
+   if(!target)bad('Profile unavailable.',404);
+   if(m==='GET')return json(await privateDetail(db,target,admin));
+   if(m==='POST'){
+    const patch=await body(),allowed=allowedProfileKeys(target.role,admin);
+    if(!patch||typeof patch!=='object'||Array.isArray(patch)||!Object.entries(patch).every(([k,v])=>allowed.includes(k)&&(v===''||profileChoices[k].includes(v))))bad('Choose the supplied sample options.');
+    if(patch.plan&&!(await entry(db,'insurer',patch.plan))?.active)bad('Choose an active sample plan.');
+    await db.prepare("INSERT INTO records VALUES ('private-profile',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=json_patch(records.data,excluded.data)").bind(id,JSON.stringify(patch)).run();
+    await audit(db,a,'updated sample profile',id);return json({ok:true});
+   }
+  }
   if(path==='/api/profile'&&m==='GET'){
    require('patient','doctor','admin','insurer');const d=await db.prepare('SELECT id,name,template,created FROM documents WHERE account=? ORDER BY created DESC').bind(a.id).all();
    const doctors=a.role==='doctor'?(await list(db,'doctor')).filter(x=>x.account===a.id):[];
@@ -256,13 +335,14 @@ export default {async fetch(req,env){
    await audit(db,a,'sample ID lookup','demo-patient');
    const p=await db.prepare("SELECT id,display,lookup FROM accounts WHERE id='demo-patient' AND role='patient' AND active=1").first();
    if(!p?.lookup)bad('This sample patient has not granted lookup consent.',403);
-   return json({name:p.display,reference:'UC-DEMO-0001',plan:'Sample Gold',status:'Active (fictional)',note:'Private reports and documents are excluded from lookup.'});
+   const coverage=await assignedCoverage(db,p,await entry(db,'private-profile',p.id)||{});
+   return json({name:p.display,reference:'UC-DEMO-0001',plan:coverage?.plan||'Unassigned',company:coverage?.company,status:coverage?.status||'Unassigned',note:'Private reports and documents are excluded from lookup.'});
   }
 
   if(path==='/api/upload'&&m==='POST'){
    require('patient','doctor');const f=await req.formData().catch(()=>bad('Use the sample upload form.'));
    const k=f.get('kind'),file=f.get('file');
-   if(!Object.hasOwn(template,k)||!(file instanceof File)||file.size>200||await file.text()!==template[k])bad('Only an unchanged UniCare sample file is accepted; no real documents.');
+   if(!(a.role==='doctor'?['credential']:['report','lab']).includes(k)||!(file instanceof File)||file.size>200||await file.text()!==template[k])bad('Only an unchanged UniCare sample file is accepted; no real documents.');
    const id=uid();await db.prepare('INSERT INTO documents VALUES (?,?,?,?,?,?)').bind(id,a.id,k,'UniCare sample '+k,template[k],new Date().toISOString()).run();
    await audit(db,a,'uploaded demo template',id);return json({ok:true,id},201);
   }
@@ -322,7 +402,11 @@ export default {async fetch(req,env){
   }
   if(path==='/api/cms'&&m==='GET'){
    require('admin');const kind=u.searchParams.get('kind');
-   if(kind==='account'){const rr=await db.prepare('SELECT id,username,display,role,active FROM accounts ORDER BY id').all();return json({rows:rr.results});}
+   if(kind==='account'){const rr=await db.prepare('SELECT id,username,display,role,active FROM accounts ORDER BY id').all();const assignmentRows=await db.prepare("SELECT id,json_extract(data,'$.plan') AS plan,json_extract(data,'$.status') AS status FROM records WHERE kind='private-profile'").all();const profiles=new Map(assignmentRows.results.map(p=>[p.id,p]));const plans=await list(db,'insurer');return json({rows:rr.results.map(r=>{const p=profiles.get(r.id),ins=plans.find(i=>i.id===p?.plan);return {...r,company:ins?.name,plan:ins?.plan,assignmentStatus:p?.status};})});}
+   if(kind==='claim'){
+    const rr=await db.prepare("SELECT state,data FROM bookings ORDER BY rowid DESC LIMIT 100").all();
+    return json({rows:rr.results.map(r=>{const {facilityName,date,approval,claim,plan}=JSON.parse(r.data);return {facilityName,date,approval,claim,plan,reservation:r.state}})});
+   }
    if(kind==='audit'){const rr=await db.prepare('SELECT actor,event,subject,created FROM audit ORDER BY created DESC LIMIT 40').all();return json({rows:rr.results});}
    if(![...masters,'contact'].includes(kind))bad('Invalid CMS category.');
    return json({rows:await list(db,kind)});

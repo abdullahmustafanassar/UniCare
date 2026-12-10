@@ -43,3 +43,24 @@ await rotateDemoAdmin(DB,{UNICARE_ADMIN_PASSWORD_VERSION:'1',UNICARE_ADMIN_PASSW
 assert.equal((await worker.fetch(rq('/api/cms?kind=article','GET',undefined,{cookie:rotatedCookie}),env)).status,200);
 assert.deepEqual(await DB.prepare("SELECT salt,secret FROM accounts WHERE id='demo-patient'").first(),patientBefore);
 console.log('Vercel routing, read-only fallback, migration, database login and CMS checks passed.');
+const accountPath='/api/profile-detail?account=demo-patient';
+const adminGet=path=>worker.fetch(rq(path,'GET',undefined,{cookie:rotatedCookie}),env);
+const adminPatch=data=>worker.fetch(rq(accountPath,'POST',JSON.stringify(data),{cookie:rotatedCookie,origin:'https://demo.example','content-type':'application/json'}),env);
+const detail=await (await adminGet(accountPath)).json();
+assert.equal(detail.coverage.company,'Golden Delta Demo Assurance');
+assert.ok(detail.documents.length && detail.documents.every(d=>!('content' in d)&&!('id' in d)));
+assert.ok(!('allergies' in detail.values));
+assert.equal((await adminGet('/api/document?id=seed-doc')).status,403);
+assert.equal((await adminPatch({allergies:'Sample allergy flag'})).status,400);
+assert.equal((await adminPatch({contact:'arbitrary input'})).status,400);
+assert.equal((await adminPatch({plan:'0'})).status,200);
+// Replay the profile migration with previously saved records and a booking in place.
+await DB.prepare("INSERT INTO bookings VALUES ('fixture-booking','demo-patient','fixture-slot','Cancelled','{}')").run();
+await DB.prepare("DELETE FROM records WHERE kind='internal' AND id='sample-profiles-v1'").run();
+const restarted=(await import('./index.mjs?profile-migration-replay')).default;
+await restarted.fetch(rq('/api/catalog'),env);
+assert.equal((await (await adminGet(accountPath)).json()).coverage.company,'Blue Nile Demo Insurance');
+assert.deepEqual(await DB.prepare("SELECT salt,secret FROM accounts WHERE id='demo-patient'").first(),patientBefore);
+assert.equal((await DB.prepare("SELECT count(*) AS n FROM documents WHERE id='seed-doctor-credential'").first()).n,1);
+assert.equal((await DB.prepare("SELECT state FROM bookings WHERE id='fixture-booking'").first()).state,'Cancelled');
+console.log('Synthetic profiles, restricted document metadata, assignment updates and idempotent migration passed.');
