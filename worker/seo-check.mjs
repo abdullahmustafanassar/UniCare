@@ -82,5 +82,15 @@ console.log('Canonical-domain sitemap, dynamically reviewed articles, full blog 
 
 const iconsPage=await worker.fetch(new Request('https://www.unicareegy.com/'),{PRODUCTION:true});
 const iconsHtml=await iconsPage.text();
+const shareURL=liveOrigin+'/unicare-logo-share.png';
+assert.ok(iconsHtml.includes('<meta property="og:image" content="'+shareURL+'">'));
+assert.ok(iconsHtml.includes('<meta name="twitter:image" content="'+shareURL+'">'));
+assert.match(iconsHtml,/<meta property="og:image:alt" content="UniCare logo">/);
+const share=await rendered('/unicare-logo-share.png');
+assert.equal(share.status,200);
+assert.equal(share.headers.get('content-type'),'image/png');
+const sharePng=Buffer.from(await share.arrayBuffer());
+assert.deepEqual([sharePng.readUInt32BE(16),sharePng.readUInt32BE(20)],[1200,630]);
+
 assert.match(iconsHtml,/<ul class="uc-social-icons"/);
 for(const platform of ['Facebook','Instagram','X','LinkedIn'])assert.ok(iconsHtml.includes('role="img" aria-label="'+platform+'"'));
