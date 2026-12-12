@@ -19,11 +19,14 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="/favicon.png" sizes="192x192">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script src="/theme.mjs"></script>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/theme.css">
 </head>
 <body>
+<div class="uc-background" aria-hidden="true"><canvas></canvas></div>
 <a class="skip" href="#content">Skip to content</a>
-<header class="header"><div class="shell header-inner"><a href="/" aria-label="UniCare home"><img class="logo" src="/logo-ink-en.png" width="144" height="32" alt="UniCare"></a><nav id="nav" aria-label="Main navigation"><a href="/">Home</a><a href="/about">About Us</a><a href="/hospitals">Hospitals</a><a href="/clinics">Clinics</a><a href="/insurance">Medical Insurance</a><a href="/blog">Medical Blog</a><a href="/contact">Contact Us</a></nav><div id="account"><a class="ghost" href="/login">Sign in</a></div></div></header>
+<header class="header"><div class="shell header-inner"><a href="/" aria-label="UniCare home"><img class="logo" src="/logo-ink-en.png" width="144" height="32" alt="UniCare"></a><nav id="nav" aria-label="Main navigation"><a href="/">Home</a><a href="/about">About Us</a><a href="/hospitals">Hospitals</a><a href="/clinics">Clinics</a><a href="/insurance">Medical Insurance</a><a href="/blog">Medical Blog</a><a href="/contact">Contact Us</a></nav><div class="header-tools"><button type="button" class="theme-switch" data-theme-toggle aria-label="Switch color theme" hidden></button><div id="account"><a class="ghost" href="/login">Sign in</a></div></div></div></header>
 <div id="notice" role="status" aria-live="polite"></div>
 <main id="content" tabindex="-1"><div class="mast"><div class="shell"><p class="eyebrow">UniCare Egypt</p><h1>%%HEADING%%</h1><p>%%DESCRIPTION%%</p></div></div>%%PAGE_CONTENT%%</main>
 <footer class="site-footer"><div class="shell">
@@ -33,7 +36,7 @@
 <nav class="footer-nav" aria-label="Patient shortcuts"><h2>For patients</h2><a href="/bookings">My Reservations</a><a href="/profile">My Profile</a><a href="/health">My Health Record</a><a href="/login">Sign In</a><a href="/register">Create a Demo Account</a></nav>
 <section class="footer-contact"><h2>Connect</h2><div class="footer-nav"><a href="/about">About Us</a><a href="/contact">Contact Us</a><a href="/blog">Medical Blog</a></div><h3>Social media</h3><div id="footer-social">%%SOCIAL%%</div></section>
 </div>
-<div class="footer-bottom"><span>&copy; %%YEAR%% UniCare. All rights reserved.</span><span>Private demonstration. All sample data is fictional.</span></div>
+<div class="footer-bottom"><span>&copy; %%YEAR%% UniCare. All rights reserved.</span></div>
 </div></footer>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 <script type="module" src="/app.mjs"></script>

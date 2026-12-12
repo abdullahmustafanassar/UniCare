@@ -1,3 +1,4 @@
+import {enquiryMarkup,setupEnquiry} from './contact.mjs';
 import {regions,specs} from './engine.mjs';
 const $=s=>document.getElementById(s), main=$('content'), modal=$('dialog');
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -53,28 +54,38 @@ const hubSections=[
  ['profile','Patient & doctor accounts','Manage profiles, reports and sample documents.'],
  ['health','Health record tools','Review lab trends, record sharing and consent.']
 ];
-function neuralBackdrop(variant){
- const hero=variant==='hero';
- const lines=hero
-  ?['M-20 422 C53 416 73 302 156 303 S247 372 326 292 390 151 474 161 545 230 652 171','M156 303 Q143 222 203 176 T294 97','M156 303 Q197 379 265 418 T426 445','M326 292 Q397 257 460 313 T616 301','M474 161 Q496 100 565 70 T686 31','M203 176 Q132 153 90 94','M460 313 Q484 386 556 418 T715 421','M326 292 Q296 226 319 186']
-  :['M37 225 C103 228 119 270 182 251 S270 179 328 171 426 225 473 161 523 78 597 92 662 116 733 67','M182 251 Q167 181 220 121','M328 171 Q338 104 392 57','M473 161 Q527 187 544 248 T652 307','M597 92 Q621 44 661 21','M328 171 Q309 244 376 302','M544 248 Q610 204 683 217'];
- const nodes=hero
-  ?[[90,94,3],[156,303,5],[203,176,4],[294,97,3],[319,186,2.8],[326,292,5],[426,445,3],[460,313,4],[474,161,5],[565,70,4],[556,418,3],[616,301,3],[652,171,3],[686,31,2.5]]
-  :[[37,225,3],[182,251,4],[220,121,3],[328,171,5],[392,57,3],[473,161,5],[544,248,4],[597,92,4],[652,307,3],[661,21,3],[683,217,2.8],[733,67,3]];
- const paths=lines.map(d=>'<path d="'+d+'" pathLength="100"/>').join('');
- const dots=nodes.map(([x,y,r])=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'"/>').join('');
- return '<div class="neural-backdrop neural-backdrop--'+variant+'" aria-hidden="true"><svg viewBox="0 0 740 '+(hero?'480':'330')+'" focusable="false"><g class="neural-links">'+paths+'</g><g class="neural-signals">'+paths+'</g><g class="neural-nodes">'+dots+'</g></svg></div>';
-}
-const hubSection=()=>section('<div class="care-hub" aria-labelledby="care-hub-heading">'+neuralBackdrop('hub')+'<div class="care-hub-head">'+subgroup('Explore UniCare')+
+const heroArt='<div class="hero-visual uc-hero-emblem" aria-hidden="true"><svg viewBox="0 0 520 415" fill="none" focusable="false"><g class="uc-orbits"><path d="M32 208h69m318 0h69M260 28v42m0 277v43"/><circle cx="260" cy="208" r="146" stroke-dasharray="2 7"/><circle cx="260" cy="208" r="138"/><rect x="123" y="71" width="274" height="274" rx="41" transform="rotate(-13 260 208)"/><rect x="123" y="71" width="274" height="274" rx="41" transform="rotate(13 260 208)" stroke-dasharray="2 8"/></g><g class="uc-orbit-points"><circle cx="260" cy="63" r="4"/><circle cx="397" cy="258" r="4"/><circle cx="122" cy="179" r="4"/><circle cx="260" cy="351" r="4"/><path d="M87 88h20m-10-10v20m322 214h20m-10-10v20" stroke="currentColor" stroke-width="1.5"/></g><image href="/favicon.png" x="169" y="117" width="182" height="182"/></svg></div>';
+const hubSection=()=>section('<div class="care-hub" aria-labelledby="care-hub-heading"><div class="care-hub-head">'+subgroup('Explore UniCare')+
  '<h2 id="care-hub-heading">Everything in one place</h2><p>Find the right care and manage what comes next.</p></div><div class="care-hub-grid">'+
  hubSections.map(([id,name,description])=>'<a class="care-hub-link" href="'+pagePath(id)+'"><span class="care-hub-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">'+hubIcons[id]+'</svg></span><span class="care-hub-copy"><strong>'+esc(name)+'</strong><span>'+esc(description)+'</span></span></a>').join('')+'</div></div>');
+const insight=(n,label)=>'<div><strong><span class="uc-sr-only">'+n+'</span><span aria-hidden="true" data-insight-count="'+n+'">'+n+'</span></strong><span>'+esc(label)+'</span></div>';
+function animateInsights(){
+ const band=main.querySelector('.summary-band'), preference=matchMedia('(prefers-reduced-motion: reduce)');
+ if(!band||preference.matches||typeof IntersectionObserver!=='function')return;
+ const values=[...band.querySelectorAll('[data-insight-count]')].map(node=>[node,Number(node.dataset.insightCount)]);
+ const observer=new IntersectionObserver(entries=>{
+  if(!entries.some(entry=>entry.isIntersecting))return;
+  observer.disconnect();
+  const start=performance.now();
+  for(const [node] of values)node.textContent='0';
+  function frame(now){
+   if(!band.isConnected)return;
+   const elapsed=preference.matches?1:Math.min((now-start)/920,1);
+   const progress=1-(1-elapsed)**3;
+   for(const [node,target] of values)node.textContent=String(Math.round(target*progress));
+   if(elapsed<1)requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+ },{threshold:.28});
+ observer.observe(band);
+}
 function home(){
  const p=db.pages.find(x=>x.id==='home');
- return '<div class="hero">'+neuralBackdrop('hero')+'<div class="shell hero-grid"><div class="hero-copy">'+subgroup('Care navigation for Egypt')+'<h1>'+(p?.title==='Find care. Know your coverage.'?'Find care.<span>Know your coverage.</span>':esc(p?.title||'Find care with UniCare'))+'</h1><p class="lead">'+esc(p?.body||'Find providers and review your coverage before booking.')+'</p><form id="home-search" class="home-search">'+inp('q','','aria-label="Search hospitals or clinics" placeholder="Hospital, clinic, doctor or location" maxlength="60"')+'<button class="btn">Find care</button></form><div class="home-links">'+link('Browse hospitals','hospitals','card-link')+link('Browse clinics','clinics','card-link')+link('Check insurance','insurance','card-link')+'</div></div><div class="hero-visual hero-motion"><video id="hero-video" muted loop playsinline preload="metadata" poster="/icu-hero-poster.jpg?v=icu-2026" aria-label="Illustrative 2026 intensive care footage showing bedside monitors, respiratory equipment, and clinicians collaborating during training"></video><span class="hero-tag">2026 ICU footage</span><button id="hero-video-control" type="button" class="hero-video-control" aria-label="Play ICU video"><span aria-hidden="true">Play</span></button></div></div><p class="shell hero-video-credit">Illustrative footage from 2026. The appearance of U.S. Department of War (DoW) visual information does not imply or constitute DoW endorsement.</p></div><div class="summary-band"><div class="shell"><div><strong>27</strong><span>Governorates to filter</span></div><div><strong>'+db.facilities.length+'</strong><span>Fictional facilities</span></div><div><strong>'+db.articles.length+'</strong><span>Patient education articles</span></div></div></div>'+hubSection()+
+ return '<div class="hero"><div class="shell hero-grid"><div class="hero-copy">'+subgroup('Care navigation for Egypt')+'<h1>'+(p?.title==='Find care. Know your coverage.'?'Find care.<span>Know your coverage.</span>':esc(p?.title||'Find care with UniCare'))+'</h1><p class="lead">'+esc(p?.body||'Find providers and review your coverage before booking.')+'</p><form id="home-search" class="home-search">'+inp('q','','aria-label="Search hospitals or clinics" placeholder="Hospital, clinic, doctor or location" maxlength="60"')+'<button class="btn">Find care</button></form><div class="home-links">'+link('Browse hospitals','hospitals','card-link')+link('Browse clinics','clinics','card-link')+link('Check insurance','insurance','card-link')+'</div></div>'+heroArt+'</div></div><div class="summary-band"><div class="shell">'+insight(27,'Governorates to filter')+insight(db.facilities.length,'Fictional facilities')+insight(db.articles.length,'Patient education articles')+'</div></div>'+hubSection()+
  '<div class="flat">'+section('<div class="head-row"><div>'+subgroup('Provider directory')+'<h2>Explore sample hospitals and clinics</h2></div>'+link('View directory','directory','ghost')+'</div><div class="grid">'+db.facilities.filter(f=>f.type!=='Laboratory').slice(0,3).map(facilityCard).join('')+'</div>')+'</div>'+
  section(subgroup('Insurance and reservations')+'<div class="two">'+panel('Check a sample plan','<p>Compare your appointment status with insurance eligibility and preauthorization.</p>'+link('Explore insurance','insurance','secondary'))+panel('Book even when out of network','<p>See the full example charge and extra fee before you confirm.</p>'+link('Find an appointment','directory','secondary'))+'</div>')+
  '<div class="flat">'+section('<div class="head-row"><div>'+subgroup('Health literacy')+'<h2>From the medical blog</h2></div>'+link('View all articles','blog','ghost')+'</div>'+articlesGrid(db.articles.slice(0,3)))+'</div>'+
- section('<div class="rounded-hero cta-area"><div>'+subgroup('About UniCare')+'<h2>Built for the patient journey</h2><p>Explore the private demo or send a sample enquiry.</p></div><div class="actions">'+link('About Us','about','ghost')+link('Contact Us','contact')+'</div></div>');
+ '<section class="uc-journey-band" aria-labelledby="uc-journey-title"><div class="shell cta-area"><div>'+subgroup('About UniCare')+'<h2 id="uc-journey-title">Built for the patient journey</h2><p>Explore the private demo or send a sample enquiry.</p></div><div class="actions">'+link('About Us','about','ghost')+link('Contact Us','contact')+'</div></div></section>';
 }
 function directory(kind){
  const matches=db.facilities.filter(f=>(kind==='directory'||f.type===(kind==='hospitals'?'Hospital':'Clinic'))&&(!search.region||f.region===search.region)&&(!search.specialty||f.specialty===search.specialty)&&(!search.q||[f.name,f.region,f.district,f.specialty,...db.doctors.filter(d=>d.facility===f.id).map(d=>d.display)].some(x=>x?.toLowerCase().includes(search.q.toLowerCase()))));
@@ -192,7 +203,7 @@ async function reservationsPanel(){
 async function bookingsPage(){if(!user)return signin('Reservations');return mast('Reservation management','Reservations','Review appointments and simulated receipts.')+section(await reservationsPanel());}
 
 function about(){const p=db.pages.find(x=>x.id==='about');return mast('UniCare Egypt',p?.title||'About Us',p?.body)+section('<div class="two">'+panel('Everything starts with finding care','<p>Review a sample facility, choose a doctor, and check your plan before reserving.</p>'+link('Find care','directory','secondary'))+panel('Designed around privacy','<p>This demo uses synthetic data. Browser sessions and server-side permissions restrict access to demo profiles. A production implementation needs separate legal, clinical and security review.</p>')+'</div>')}
-function contact(){const p=db.pages.find(x=>x.id==='contact');return mast('Contact Us',p?.title||'Contact Us',p?.body)+section('<form id="contact" class="panel form-box stack">'+field('Sample enquiry type',sel('topic',['Directory feedback','Demo access','Partnership enquiry'].map(x=>opt(x)).join('')))+'<p>Submissions are stored in this demo’s CMS. No emails are sent.</p><button class="btn">Submit sample enquiry</button><div id="contact-result" aria-live="polite"></div></form>')}
+function contact(){const p=db.pages.find(x=>x.id==='contact');return mast('Contact Us',p?.title||'Contact Us','General enquiries, website feedback and partnerships.')+section(enquiryMarkup()+'<details class="panel uc-contact-sample"><summary>Try the fictional CMS enquiry</summary><form id="contact" class="form-box stack">'+field('Sample enquiry type',sel('topic',['Directory feedback','Demo access','Partnership enquiry'].map(x=>opt(x)).join('')))+'<p>This separate sample only saves a fictional category in the demo CMS. It does not send email.</p><button class="btn">Submit sample enquiry</button><div id="contact-result" aria-live="polite"></div></form></details>')}
 function blog(){const cats=[...new Set(db.articles.map(a=>a.category))].sort(),a=db.articles.filter(a=>(!blogSearch.category||a.category===blogSearch.category)&&(!blogSearch.q||(a.title+' '+a.summary).toLowerCase().includes(blogSearch.q.toLowerCase())));return mast('Patient education','Medical blog','Practical, sourced guides for navigating care. General education only, not personal medical advice.')+section('<form id="blog-filter" class="filter-compact">'+field('Search articles',inp('q',blogSearch.q,'maxlength="60" placeholder="e.g. appointments"'))+field('Category',sel('category',opt('','All categories')+listOpt(cats,blogSearch.category)))+'<button class="btn">Search blog</button></form><h2>'+a.length+' articles</h2>'+(a.length?articlesGrid(a):msg('No matching articles.')));}
 async function article(id){
  const a=await api('article?id='+encodeURIComponent(id)),image=articleImage(a);
@@ -250,31 +261,13 @@ async function cms(){
   if(editable)cells.push(button('Edit','cms-edit','data-index="'+i+'"','ghost'));return cells;
  }),labels[cmsKind]);
  const nav='<nav aria-label="CMS sections">'+menu+'</nav>';
- return '<div class="cms-shell"><header class="cms-top"><img src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work"><h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2>'+(special?(cmsKind==='claim'?await reservationsPanel():cmsKind==='calendar'?await calendarPanel(db.doctors):organizationSetup()):'<div class="cms-columns"><section class="panel"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[cmsKind]?button('New record','cms-new','','ghost'):'')+'</div><div class="cms-scroll">'+records+(rows.length?'':msg('No records in this section.'))+'</div></section><section class="panel cms-editor">'+editor(cmsKind,cmsEditor)+'</section></div>')+'</div></div>';
+ return '<div class="cms-shell"><header class="cms-top"><img class="cms-logo" src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong><button type="button" class="theme-switch" data-theme-toggle aria-label="Switch color theme" hidden></button>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work"><h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2>'+(special?(cmsKind==='claim'?await reservationsPanel():cmsKind==='calendar'?await calendarPanel(db.doctors):organizationSetup()):'<div class="cms-columns"><section class="panel"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[cmsKind]?button('New record','cms-new','','ghost'):'')+'</div><div class="cms-scroll">'+records+(rows.length?'':msg('No records in this section.'))+'</div></section><section class="panel cms-editor">'+editor(cmsKind,cmsEditor)+'</section></div>')+'</div></div>';
 
-}
-function wireHeroVideo(){
- const v=$('hero-video'), button=$('hero-video-control');
- if(!v||!button)return;
- const preference=matchMedia('(prefers-reduced-motion: reduce)');
- v.muted=true;
- const basic='/icu-hero.mp4?v=icu-2026', uhd='/icu-hero-uhd.mp4?v=icu-2026';
- const preferUhd=matchMedia('(min-width: 900px)').matches&&!navigator.connection?.saveData;
- v.src=preferUhd?uhd:basic;
- const sync=()=>{const text=v.paused?'Play':'Pause';button.setAttribute('aria-label',text+' ICU video');button.firstElementChild.textContent=text;};
- v.addEventListener('play',sync);v.addEventListener('pause',sync);
- v.addEventListener('error',()=>{
-  if(v.getAttribute('src')===uhd){v.src=basic;if(v.autoplay)v.play().catch(sync);else sync();}
-  else button.hidden=true;
- });
- button.addEventListener('click',()=>{if(v.paused)v.play().catch(sync);else v.pause();});
- if(!preference.matches){v.autoplay=true;v.play().catch(sync);}
- sync();
 }
 async function render(){
  const [r,id]=route(),t=++token;navRender(r);
  const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,register,profile,health,bookings:bookingsPage,cms};
- try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='home')wireHeroVideo();}}
+ try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='home')animateInsights();if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
  catch(e){if(t===token)main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));}
 }
 function navigate(r){if(modal.open)modal.close();const to=pagePath(r);if(location.pathname+location.search===to)render();else location.assign(to);}

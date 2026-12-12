@@ -6,7 +6,7 @@
   "engines": { "node": "24.x" },
   "scripts": {
     "build": "node worker/build.mjs",
-    "test": "npm run build && node qa.mjs && node worker/seo-check.mjs && node worker/vercel-check.mjs"
+    "test": "npm run build && node qa.mjs && node worker/seo-check.mjs && node worker/vercel-check.mjs && node worker/contact-email-check.mjs"
   },
   "dependencies": {
     "@libsql/client": "0.18.0"

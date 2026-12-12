@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFile} from 'node:fs/promises';
 import worker from '../dist/server/index.js';
+import {articles as reviewedArticles} from '../public/blog-seed.mjs';
 const origin='https://unicare.local',db=new DatabaseSync(':memory:');
 db.exec(await readFile('drizzle/0000_unicare.sql','utf8'));
 const stmt=(s,args=[])=>({bind:(...v)=>stmt(s,v),async all(){return {results:db.prepare(s).all(...args)}},async first(){return db.prepare(s).get(...args)??null},async run(){return {meta:db.prepare(s).run(...args)}}});
@@ -34,16 +35,52 @@ assert.match(home,/linkedin\.com\/company\/test-fixture-only/);
 assert.match(home,/rel="noopener noreferrer"/);
 assert.equal((await (await go('/api/catalog')).json()).articles.length,50);
 console.log('SEO/footer checks passed: clean direct routes, canonical metadata, icons, privacy, footer links, and CMS social controls.');
-const liveOrigin='https://unicare-seven.vercel.app';
+const liveOrigin='https://www.unicareegy.com';
 const rendered=(path,production=true,host=liveOrigin)=>worker.fetch(new Request(host+path),{...env,PRODUCTION:production});
+const articlePaths=reviewedArticles.map((_,i)=>'/article/A'+String(i+1).padStart(2,'0'));
+const sitemapPaths=async (response)=>([...(await response.text()).matchAll(/<loc>([^<]+)<\/loc>/g)]).map(m=>m[1]);
+const expectedPaths=['/','/about','/blog',...articlePaths];
 const map=await rendered('/sitemap.xml');
 assert.match(map.headers.get('content-type'),/^application\/xml/);
-assert.deepEqual([...((await map.text()).matchAll(/<loc>([^<]+)<\/loc>/g))].map(m=>m[1]),[liveOrigin+'/',liveOrigin+'/about']);
-assert.match(await (await rendered('/robots.txt')).text(),/Sitemap: https:\/\/unicare-seven.vercel.app\/sitemap.xml/);
-for(const path of ['/','/about','/cms','/profile','/?q=demo','/article/A01']){
- const response=await rendered(path),indexable=['/','/about'].includes(path);
- assert.equal(response.headers.get('x-robots-tag'),indexable?'index, follow':'noindex, nofollow');
- assert.ok((await response.text()).includes('name="robots" content="'+(indexable?'index,follow':'noindex,nofollow')+'"'));
+assert.deepEqual(await sitemapPaths(map),expectedPaths.map(path=>liveOrigin+path));
+assert.ok((await (await rendered('/robots.txt')).text()).includes('Sitemap: '+liveOrigin+'/sitemap.xml'));
+for(const path of [...expectedPaths,'/cms','/profile','/health','/login','/register','/bookings','/contact','/insurance','/insurance?id=synthetic','/hospitals','/clinics','/directory','/directory?q=river','/facility/UC01','/doctor/DR1','/?q=demo','/article/A01/','/article/A01?x=1','/index.html']){
+ const response=await rendered(path),indexable=expectedPaths.includes(path);
+ assert.equal(response.status,200,path);
+ assert.equal(response.headers.get('x-robots-tag'),indexable?'index, follow':'noindex, nofollow',path);
+ const html=await response.text();
+ assert.ok(html.includes('name="robots" content="'+(indexable?'index,follow':'noindex,nofollow')+'"'),path);
+ if(indexable)assert.ok(html.includes('rel="canonical" href="'+liveOrigin+path+'"'),path);
 }
+const blogHtml=await (await rendered('/blog')).text();
+for(const path of articlePaths)assert.ok(blogHtml.includes('href="'+path+'"'));
+assert.equal((await rendered('/article/does-not-exist')).status,404);
+assert.equal((await rendered('/api/template?kind=report')).headers.get('x-robots-tag'),'noindex, nofollow');
 assert.equal((await rendered('/sitemap.xml',false)).status,404);
 assert.equal((await rendered('/sitemap.xml',true,origin)).status,404);
+const alternate='https://unicare-seven.vercel.app';
+assert.equal((await rendered('/sitemap.xml',true,alternate)).status,404);
+const alternatePage=await rendered('/article/A01',true,alternate);
+assert.equal(alternatePage.headers.get('x-robots-tag'),'noindex, nofollow');
+assert.ok((await alternatePage.text()).includes('rel="canonical" href="'+liveOrigin+'/article/A01"'));
+assert.equal((await rendered('/article/A01',false)).headers.get('x-robots-tag'),'noindex, nofollow');
+assert.equal((await rendered('/article/A01',true,origin)).headers.get('x-robots-tag'),'noindex, nofollow');
+const stock=JSON.parse(db.prepare("SELECT data FROM records WHERE kind='article' AND id='A01'").get().data);
+db.prepare("UPDATE records SET data=json_set(data,'$.active',json('false')) WHERE kind='article' AND id='A01'").run();
+db.prepare("UPDATE records SET data=json_set(data,'$.body','Editorial changes awaiting review') WHERE kind='article' AND id='A02'").run();
+db.prepare("INSERT INTO records VALUES ('article',?,?)").run('CMS_ONLY',JSON.stringify({...stock,active:true,title:'CMS-only education draft'}));
+const unlisted=['/article/A01','/article/A02','/article/CMS_ONLY'];
+const curated=await sitemapPaths(await rendered('/sitemap.xml'));
+for(const path of unlisted){
+ assert.ok(!curated.includes(liveOrigin+path),path);
+ assert.equal((await rendered(path)).headers.get('x-robots-tag'),'noindex, nofollow',path);
+}
+assert.deepEqual(curated,expectedPaths.filter(path=>!unlisted.includes(path)).map(path=>liveOrigin+path));
+const inaccessible={prepare(){throw Error('DB unavailable')}};
+assert.equal((await worker.fetch(new Request(liveOrigin+'/sitemap.xml'),{...env,PRODUCTION:true,DB:inaccessible})).status,503);
+console.log('Canonical-domain sitemap, dynamically reviewed articles, full blog crawl links, and demo/private noindex checks passed.');
+
+const iconsPage=await worker.fetch(new Request('https://www.unicareegy.com/'),{PRODUCTION:true});
+const iconsHtml=await iconsPage.text();
+assert.match(iconsHtml,/<ul class="uc-social-icons"/);
+for(const platform of ['Facebook','Instagram','X','LinkedIn'])assert.ok(iconsHtml.includes('role="img" aria-label="'+platform+'"'));

@@ -2,8 +2,9 @@ import {pbkdf2, randomUUID} from 'node:crypto';
 import {promisify} from 'node:util';
 import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
-import worker, {previewCatalog} from '../worker/index.mjs';
+import worker, {previewCatalog, canonicalOrigin} from '../worker/index.mjs';
 import {hostedDatabase} from '../worker/turso.mjs';
+import {contactHandler, contactReady} from '../worker/contact-email.mjs';
 
 const types = {html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',jpg:'image/jpeg',png:'image/png',ico:'image/vnd.microsoft.icon',svg:'image/svg+xml'};
 const root = process.cwd();
@@ -77,17 +78,27 @@ function missing(req, databaseError = false) {
 }
 export async function handle(input) {
   const url = normalizeVercelURL(input.url);
-  if (!url) return new Response('Not found.',{status:404});
+  if (!url) return new Response('Not found.',{status:404,headers:{'x-robots-tag':'noindex, nofollow'}});
   const req = new Request(url,input);
   const incoming=new URL(input.url);
   const PRODUCTION=process.env.VERCEL_ENV==='production' && (incoming.pathname!=='/api/unicare' || incoming.searchParams.has('__uc_path'));
-  if (url.pathname!=='/index.html' && (ASSETS[url.pathname]||['/robots.txt','/sitemap.xml'].includes(url.pathname))) return worker.fetch(req,{ASSETS,DB:null,PRODUCTION});
+  if (url.pathname==='/api/contact-email') return contactHandler(req);
+  if (url.pathname==='/sitemap.xml') {
+    // Search engine reads must never migrate, seed or rotate database state.
+    let DB=null;
+    if (PRODUCTION && url.origin===canonicalOrigin) {
+      try { DB=hostedDatabase(); }
+      catch { return new Response('Sitemap temporarily unavailable.',{status:503,headers:{'x-robots-tag':'noindex','cache-control':'no-store'}}); }
+    }
+    return worker.fetch(req,{ASSETS,DB,PRODUCTION});
+  }
+  if (url.pathname!=='/index.html' && (ASSETS[url.pathname]||url.pathname==='/robots.txt')) return worker.fetch(req,{ASSETS,DB:null,PRODUCTION});
   let DB, databaseError=false;
   try { DB = await database(); }
   catch { databaseError=true; }
   if (!DB && url.pathname.startsWith('/api/')) return missing(req,databaseError);
   return worker.fetch(req, {
-    ASSETS, DB, PRODUCTION,
+    ASSETS, DB, PRODUCTION, CONTACT_READY:PRODUCTION && contactReady(process.env,url.origin),
     UNICARE_ADMIN_PASSWORD: process.env.UNICARE_ADMIN_PASSWORD,
     UNICARE_TEST_PASSWORD: process.env.UNICARE_TEST_PASSWORD
   });

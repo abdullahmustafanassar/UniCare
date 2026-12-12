@@ -14,9 +14,4 @@ await cp('drizzle','dist/drizzle',{recursive:true});
 
 await mkdir('dist/vercel-static',{recursive:true});
 
-await cp('media/icu-hero.mp4','dist/vercel-static/icu-hero.mp4');
-
-// Reassemble the versioned 4K source as a single range-capable Vercel static asset.
-const parts=(await readdir('media/icu-uhd-parts')).filter(n=>/^part-[0-9]+\.bin$/.test(n)).sort();
-if(!parts.length)throw Error('No UHD media parts.');
-await writeFile('dist/vercel-static/icu-hero-uhd.mp4',Buffer.concat(await Promise.all(parts.map(n=>readFile('media/icu-uhd-parts/'+n)))));
+await cp('public/favicon.ico','dist/vercel-static/favicon.ico');

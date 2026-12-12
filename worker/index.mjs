@@ -225,6 +225,23 @@ const PAGE_META={
 };
 const SOCIAL_HOSTS={Facebook:['facebook.com','www.facebook.com'],Instagram:['instagram.com','www.instagram.com'],LinkedIn:['linkedin.com','www.linkedin.com'],YouTube:['youtube.com','www.youtube.com'],X:['x.com','www.x.com'],TikTok:['tiktok.com','www.tiktok.com']};
 function socialUrl(network,raw){try{const url=new URL(raw);const ok=Object.hasOwn(SOCIAL_HOSTS,network)&&SOCIAL_HOSTS[network].includes(url.hostname)&&url.protocol==='https:'&&!url.port&&!url.username&&!url.password&&url.pathname.split('/').some(Boolean);return ok?url.href:null}catch{return null}}
+const socialMarks={
+ Facebook:'<path fill="currentColor" d="M14 21v-8h2.7l.4-3H14V8.2c0-.85.25-1.45 1.5-1.45H17V4.06A20 20 0 0 0 14.7 4C12.3 4 11 5.5 11 8v2H8.5v3H11v8Z"/>',
+ Instagram:'<rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="17.4" cy="6.7" r="1" fill="currentColor"/>',
+ X:'<path fill="currentColor" d="M17.5 3h3L14 10.4 21.6 21h-6l-4.7-6.5L5.2 21H2.1l7.3-8.4L2 3h6.1l4.2 5.9L17.5 3Zm-1 16h1.7L7 4.8H5.2L16.5 19Z"/>',
+ LinkedIn:'<path fill="currentColor" d="M4 9h3v11H4zm1.5-5A1.8 1.8 0 1 1 5.5 7.6a1.8 1.8 0 0 1 0-3.6zM10 9h2.9v1.5h.1a3.3 3.3 0 0 1 2.9-1.7c3.2 0 4 1.8 4 4.5V20h-3v-6c0-1.4-.4-2.4-1.8-2.4-1.5 0-2.1 1-2.1 2.4v6h-3z"/>',
+ YouTube:'<rect x="3" y="6" width="18" height="12" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path fill="currentColor" d="m10 9 5 3-5 3z"/>',
+ TikTok:'<path d="M14 3v11a4.5 4.5 0 1 1-4.5-4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M14 4c1 3 2.5 4.5 6 4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>'
+};
+const footerSocial=rows=>{
+ const urls=new Map(rows.filter(x=>x.active&&socialUrl(x.network,x.url)).map(x=>[x.network,socialUrl(x.network,x.url)]));
+ const visible=['Facebook','Instagram','X','LinkedIn',...['YouTube','TikTok'].filter(network=>urls.has(network))];
+ return '<ul class="uc-social-icons" aria-label="Social profiles">'+visible.map(network=>{
+  const name=escapeHTML(network),icon='<svg viewBox="0 0 24 24" aria-hidden="true">'+socialMarks[network]+'</svg>';
+  const item=urls.has(network)?'<a class="uc-social-icon" href="'+escapeHTML(urls.get(network))+'" aria-label="'+name+'" title="'+name+'" target="_blank" rel="noopener noreferrer">'+icon+'</a>':'<span class="uc-social-icon" role="img" aria-label="'+name+'" title="'+name+'">'+icon+'</span>';
+  return '<li>'+item+'</li>';
+ }).join('')+'</ul>';
+};
 const escapeHTML=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const from64=a=>Uint8Array.from(atob(a),c=>c.charCodeAt(0));
 const articleFigure=a=>/^\/blog-images\/A\d{2}\.svg$/.test(a?.image??'')?'<figure class="article-figure"><img src="'+escapeHTML(a.image)+'" alt="'+escapeHTML(a.imageAlt??'')+'" width="960" height="540"></figure>':'';
@@ -233,20 +250,40 @@ const staticArticle=a=>{
  return '<section class="shell section"><article class="panel article-reading">'+articleFigure(a)+String(a.body??'').split(/\n+/).filter(Boolean).map(x=>'<p>'+escapeHTML(x)+'</p>').join('')+link+'</article></section>';
 };
 
+export const canonicalOrigin='https://www.unicareegy.com';
+const publicPages=['/','/about','/blog'];
+// Only the editorial source collection is eligible for discovery. CMS-only
+// drafts/edits do not become indexable by using a public-looking record ID.
+const reviewedArticles=new Map(articles.map((a,i)=>['A'+String(i+1).padStart(2,'0'),a]));
+const reviewedFields=['title','summary','body','source','image','imageAlt'];
+function matchesEditorialReview(a){
+ const approved=reviewedArticles.get(a?.id);
+ return !!(a?.active&&approved&&/^https:\/\//.test(approved.source??'')&&reviewedFields.every(k=>approved[k]===a[k]));
+}
+async function approvedArticles(db){
+ if(!db) return [...reviewedArticles].map(([id,a])=>({...a,id,active:true})).filter(matchesEditorialReview);
+ const ids=[...reviewedArticles.keys()];
+ if(!ids.length)return [];
+ const rows=(await db.prepare("SELECT id,data FROM records WHERE kind='article' AND id IN ("+ids.map(()=>'?').join(',')+") ORDER BY id").bind(...ids).all()).results;
+ return rows.flatMap(r=>{try{const a={...JSON.parse(r.data),id:r.id};return matchesEditorialReview(a)?[a]:[]}catch{return []}});
+}
+
 const HTML_HEADERS={'content-type':'text/html; charset=utf-8','x-robots-tag':'noindex, nofollow','cache-control':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"};
 async function sitePage(u,env){
  const assets=env.ASSETS??(typeof ASSETS==='undefined'?{}:ASSETS);
  const raw=u.pathname;
- const canonicalOrigin='https://unicare-seven.vercel.app';
- const publicPaths=['/','/about'];
  const production=env.PRODUCTION===true && u.origin===canonicalOrigin;
  if(raw==='/robots.txt'){
-  const rules=production?'Allow: /\nSitemap: '+canonicalOrigin+'/sitemap.xml':'Disallow: /';
+  const rules=production?'Allow: /\nDisallow: /api/\nSitemap: '+canonicalOrigin+'/sitemap.xml':'Disallow: /';
   return new Response('User-agent: *\n'+rules+'\n',{headers:{'content-type':'text/plain; charset=utf-8'}});
  }
  if(raw==='/sitemap.xml'){
   if(!production)return new Response('Page not found.',{status:404,headers:{'x-robots-tag':'noindex'}});
-  const urls=publicPaths.map(path=>'<url><loc>'+canonicalOrigin+path+'</loc></url>').join('');
+  let vetted;
+  try{vetted=await approvedArticles(env.DB);}
+  catch{return new Response('Sitemap temporarily unavailable.',{status:503,headers:{'x-robots-tag':'noindex','cache-control':'no-store'}});}
+  const paths=[...publicPages,...vetted.map(a=>'/article/'+a.id)];
+  const urls=paths.map(path=>'<url><loc>'+canonicalOrigin+escapeHTML(path)+'</loc></url>').join('');
   return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+urls+'</urlset>',{headers:{'content-type':'application/xml; charset=utf-8'}});
  }
  if(raw!=='/index.html'&&assets[raw]){
@@ -256,13 +293,14 @@ async function sitePage(u,env){
  const path=raw==='/index.html'?'/':raw.replace(/\/$/,'')||'/';
  const found=path.match(/^\/(facility|doctor|article)\/([A-Za-z0-9_-]{1,64})$/);
  if(!found&&!Object.hasOwn(PAGE_META,path))return new Response('Page not found.',{status:404,headers:{'x-robots-tag':'noindex'}});
- const db=env.DB,origin=u.origin,canonical=origin+path,ogType=found?.[1]==='article'?'article':'website';
+ const db=env.DB,origin=env.PRODUCTION===true?canonicalOrigin:u.origin,canonical=origin+path,ogType=found?.[1]==='article'?'article':'website';
  let [heading,description]=PAGE_META[path]??['UniCare directory listing','Explore fictional provider details and patient resources.'];
- let status=200,content='',social=[];
+ let status=200,content='',social=[],reviewedArticle=false,blogReady=false;
  if(!db&&found?.[1]==='article'){
-  const a=previewCatalog(true).articles.find(x=>x.id===found[2]);
+  const current=reviewedArticles.get(found[2]);
+  const a=current?{...current,id:found[2],active:true}:null;
   if(!a){status=404;heading='Page not found';description='This UniCare article is unavailable.';}
-  else{heading=a.title;description=a.summary;content=staticArticle(a);}
+  else{heading=a.title;description=a.summary;content=staticArticle(a);reviewedArticle=matchesEditorialReview(a);}
  }
  if(db){
   try {
@@ -272,26 +310,34 @@ async function sitePage(u,env){
    else if(current?.active){
     heading=current.title||current.name||current.display||heading;
     description=current.summary||current.description||current.bio||current.body||description;
-    if(found?.[1]==='article')content=staticArticle(current);
+    if(found?.[1]==='article'){content=staticArticle(current);reviewedArticle=matchesEditorialReview(current);}
    }
   }catch(e){console.error('Public page metadata lookup failed',e.message);}
  }
  if(!content&&status===200&&['/','/directory','/hospitals','/clinics','/blog'].includes(path)){
-   const entries=path==='/blog'?articles.slice(0,8).map((a,i)=>['/article/A'+String(i+1).padStart(2,'0'),a.title]):path==='/hospitals'||path==='/clinics'||path==='/directory'?initialProviders.filter(p=>path==='/directory'||p.type===(path==='/hospitals'?'Hospital':'Clinic')).slice(0,8).map(p=>['/facility/'+p.id,p.name]):[['/hospitals','Hospitals'],['/clinics','Clinics'],['/insurance','Medical Insurance'],['/blog','Medical Blog']];
+   let blogEntries=[];
+   if(path==='/blog')try{const vetted=await approvedArticles(db);blogEntries=vetted.map(a=>['/article/'+a.id,a.title]);blogReady=true;}catch{}
+   const entries=path==='/blog'?blogEntries:path==='/hospitals'||path==='/clinics'||path==='/directory'?initialProviders.filter(p=>path==='/directory'||p.type===(path==='/hospitals'?'Hospital':'Clinic')).slice(0,8).map(p=>['/facility/'+p.id,p.name]):[['/hospitals','Hospitals'],['/clinics','Clinics'],['/insurance','Medical Insurance'],['/blog','Medical Blog']];
    content='<section class="shell section"><ul class="server-links">'+entries.map(([url,label])=>'<li><a href="'+escapeHTML(url)+'">'+escapeHTML(label)+'</a></li>').join('')+'</ul></section>';
  }
- const links=social.filter(x=>x.active&&socialUrl(x.network,x.url)).map(x=>'<a href="'+escapeHTML(socialUrl(x.network,x.url))+'" target="_blank" rel="noopener noreferrer">'+escapeHTML(x.network)+'</a>').join('');
- const values={TITLE:escapeHTML(heading+' | UniCare Egypt'),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:links?'<div class="footer-social-links">'+links+'</div>':'<p>Official profiles will be listed here when available.</p>',YEAR:new Date().getUTCFullYear()};
- const indexable=production && publicPaths.includes(raw) && !u.search && status===200;
+ const values={TITLE:escapeHTML(heading+' | UniCare Egypt'),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:footerSocial(social),YEAR:new Date().getUTCFullYear()};
+ const indexable=production && raw===path && !u.search && status===200 &&
+   (reviewedArticle || (publicPages.includes(raw) && (raw!=='/blog' || blogReady)));
  values.ROBOTS=indexable?"index,follow":"noindex,nofollow";
  const html=new TextDecoder().decode(from64(assets['/index.html'][1])).replace(/%%([A-Z_]+)%%/g,(_,k)=>values[k]??'');
- return new Response(html,{status,headers:{...HTML_HEADERS,"x-robots-tag":indexable?"index, follow":"noindex, nofollow"}});
+ const headers={...HTML_HEADERS,"x-robots-tag":indexable?"index, follow":"noindex, nofollow"};
+ if(path==='/contact'&&production&&env.CONTACT_READY===true){
+   headers['content-security-policy']=HTML_HEADERS['content-security-policy']
+     .replace("script-src 'self'","script-src 'self' https://challenges.cloudflare.com")
+     .replace("connect-src 'self'","connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com");
+ }
+ return new Response(html,{status,headers});
 }
 
 export default {async fetch(req,env){
  const u=new URL(req.url), path=u.pathname,m=req.method;
  if(!path.startsWith('/api/')){return sitePage(u,env);}
- if(path==='/api/template'&&m==='GET'){const k=u.searchParams.get('kind');if(!Object.hasOwn(template,k))return json({error:'Template not found.'},404);return new Response(template[k],{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="unicare-demo-'+k+'.txt"','x-content-type-options':'nosniff'}});}
+ if(path==='/api/template'&&m==='GET'){const k=u.searchParams.get('kind');if(!Object.hasOwn(template,k))return json({error:'Template not found.'},404);return new Response(template[k],{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="unicare-demo-'+k+'.txt"','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow'}});}
  try{
   if(!env.DB)return json({error:'Database binding is unavailable.'},503);
   if(!['GET','POST'].includes(m))bad('Method not allowed.',405);

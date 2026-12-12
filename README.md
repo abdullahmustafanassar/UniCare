@@ -50,3 +50,17 @@ The original ChatGPT Sites demo receives a Cloudflare `DB` binding automatically
 To rotate the seeded Vercel demo administrator's password, set a new sensitive `UNICARE_ADMIN_PASSWORD` and set or increase the positive integer `UNICARE_ADMIN_PASSWORD_VERSION` in Production before redeploying. Rotation invalidates that administrator's existing sessions, not patient or doctor sessions. Changing the password without increasing the version does not rotate a previously seeded account.
 
 Use `npm ci` and `npm test` for the Vercel adapter tests in addition to the existing demo checks.
+
+### General enquiries by email
+
+The /contact page has a general enquiry form and a separate, labelled fictional CMS enquiry. The contact-email route does not read or write patient/demo records. If mail and verification are not configured, the real form is disabled and no verification script is loaded. The existing sample flow remains available.
+
+Before enabling this in Vercel Production, verify the destination inbox info@unicareegy.com can receive mail, authorize and verify a UniCare From address with Resend (prefer a dedicated sending subdomain), and provision a Turnstile widget restricted to www.unicareegy.com. Set:
+
+- UNICARE_CONTACT_FROM (for example UniCare Website <website@send.unicareegy.com>)
+- RESEND_API_KEY (server secret)
+- UNICARE_TURNSTILE_SITE_KEY (public widget identifier)
+- UNICARE_TURNSTILE_SECRET_KEY (server secret)
+- UNICARE_CONTACT_LIVE=1 only after setup is complete
+
+No host-wide verification challenge is needed. The browser only loads Turnstile on the active contact page, and the contact CSP alone allows that provider. The endpoint accepts only canonical same-origin JSON, checks the one-time action/hostname-bound Turnstile token, limits request size, and throttles locally to six attempts per edge client per minute. The throttling counter is per function instance, not a global quota. Consider a provider-side rate limit restricted to this one form endpoint for higher-traffic production use. A successful API result means provider acceptance, not independently verified inbox delivery. Do not use this general form for medical information, insurance or national IDs, records, or emergencies. Provider secrets never belong in the checkout.
