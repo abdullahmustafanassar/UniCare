@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFile} from 'node:fs/promises';
+import {createCrmVolumePayload,crmVolumeStatements} from './crm-volume-seed.mjs';
+// Separate worker instance from the fixture generator's isolated runtime.
+import worker from './index.mjs?volume-import-test';
+const statements=crmVolumeStatements(await createCrmVolumePayload());
+const db=new DatabaseSync(':memory:');
+db.exec(await readFile(new URL('../drizzle/0000_unicare.sql',import.meta.url),'utf8'));
+const q=(sql,args=[])=>({bind:(...v)=>q(sql,v),all:async()=>({results:db.prepare(sql).all(...args)}),first:async()=>db.prepare(sql).get(...args),run:async()=>({meta:db.prepare(sql).run(...args)})});
+const env={DB:{prepare:q,batch:async stmts=>Promise.all(stmts.map(x=>x.run()))},UNICARE_ADMIN_PASSWORD:crypto.randomUUID(),UNICARE_TEST_PASSWORD:crypto.randomUUID()};
+const origin='https://test.unicare.invalid';
+const request=(path,cookie,body)=>worker.fetch(new Request(origin+path,{method:body?'POST':'GET',headers:{origin,...(cookie?{cookie}:{}),'content-type':'application/json'},body:JSON.stringify(body)}),env);
+const login=async(username,password)=>{const res=await request('/api/login',null,{username,password});assert.equal(res.status,200);return res.headers.get('set-cookie').split(';')[0];};
+const admin=await login('demo-admin',env.UNICARE_ADMIN_PASSWORD);
+const patient=await login('demo-patient',env.UNICARE_TEST_PASSWORD);
+const insurer=await login('demo-insurance',env.UNICARE_TEST_PASSWORD);
+const data=async(path,cookie)=>await (await request(path,cookie)).json();
+const batch=ss=>{db.exec('BEGIN IMMEDIATE');try{for(const {sql,args} of ss)db.prepare(sql).run(...args);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}};
+const count=(table)=>db.prepare("SELECT count(*) AS n FROM "+table+" WHERE id GLOB 'qa-live-*'").get().n;
+try{
+ const baseline=await data('/api/catalog');
+ db.exec("INSERT INTO records VALUES ('unknown','qa-live-collision','{}')");
+ assert.throws(()=>batch(statements),/NOT NULL/);
+ assert.equal(count('accounts'),0);
+ db.exec("DELETE FROM records WHERE id='qa-live-collision'");
+ const originalPlan=db.prepare("SELECT data FROM records WHERE kind='insurer' AND id='0'").get().data;
+ db.exec("UPDATE records SET data=json_set(data,'$.plan','Changed plan') WHERE kind='insurer' AND id='0'");
+ assert.throws(()=>batch(statements),/NOT NULL/);
+ assert.equal(count('bookings'),0);
+ db.prepare("UPDATE records SET data=? WHERE kind='insurer' AND id='0'").run(originalPlan);
+ assert.throws(()=>batch([...statements,{sql:"INSERT INTO records VALUES (NULL,'failure','{}')",args:[]}]),/NOT NULL/);
+ assert.equal(count('bookings'),0);
+ batch(statements);batch(statements);
+ assert.equal(count('accounts'),200);
+ assert.equal(count('records'),370);
+ assert.equal(count('documents'),300);
+ assert.equal(count('slots'),1100);
+ assert.equal(count('bookings'),1000);
+ const metrics=await data('/api/cms/dashboard',admin);
+ assert.equal(metrics.sampleReservations,1000);
+ assert.equal(metrics.totals.patient,101);
+ assert.equal(metrics.totals.facility,baseline.facilities.length+70);
+ assert.equal(metrics.totals.doctor,baseline.doctors.length+100);
+ assert.deepEqual(await data('/api/catalog'),baseline);
+ for(const path of ['/facility/qa-live-hospital-001','/doctor/qa-live-clinician-001']){
+  assert.equal((await request(path)).status,404);
+ }
+ assert.equal((await request('/api/availability?doctor=qa-live-clinician-001')).status,404);
+ const free=db.prepare("SELECT id FROM slots WHERE id GLOB 'qa-live-*' AND id NOT IN (SELECT slot FROM bookings) LIMIT 1").get().id;
+ assert.equal((await request('/api/reservation-quote',patient,{slot:free,plan:'self'})).status,400);
+ assert.equal((await request('/api/login',null,{username:'qa-live-p-001',password:'any-demo-password'})).status,401);
+ const all=(await data('/api/bookings',admin)).bookings;
+ assert.equal(all.length,1000);
+ assert(all.every(b=>b.qaFixture&&!b.actions.length));
+ assert.equal((await data('/api/bookings',insurer)).bookings.length,0);
+ assert.equal((await request('/api/booking-action',admin,{id:all[0].id,action:'cancel'})).status,409);
+ assert.equal((await request('/api/cms',admin,{kind:'account',id:'qa-live-p-001',active:true})).status,409);
+ assert.equal((await request('/api/cms',admin,{kind:'facility',id:'qa-live-hospital-001',active:true})).status,409);
+ const profile=await data('/api/profile-detail?account=qa-live-p-001',admin);
+ assert(profile.coverage.member.startsWith('SAMPLE-'));
+ assert.equal(profile.editable.length,0);
+ assert.equal(profile.documents.length,2);
+ console.log('CRM volume import: 100+100 accounts, 70 facilities, 1,000 bookings; replay/collision/rollback, catalog isolation and CMS-only access passed.');
+}finally{db.close();}

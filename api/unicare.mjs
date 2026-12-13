@@ -2,9 +2,10 @@ import {pbkdf2, randomUUID} from 'node:crypto';
 import {promisify} from 'node:util';
 import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
-import worker, {previewCatalog, canonicalOrigin} from '../worker/index.mjs';
+import worker, {previewCatalog, canonicalOrigin, referenceDirectory} from '../worker/index.mjs';
 import {hostedDatabase} from '../worker/turso.mjs';
 import {contactHandler, contactReady} from '../worker/contact-email.mjs';
+import {installVolumeOnAdminRead,qualifiesVolumeAdminRead,volumeRelease} from '../worker/crm-volume-live.mjs';
 
 const types = {html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',jpg:'image/jpeg',webp:'image/webp',png:'image/png',ico:'image/vnd.microsoft.icon',svg:'image/svg+xml'};
 const root = process.cwd();
@@ -59,6 +60,31 @@ async function database() {
   await init;
   return db;
 }
+// Release-specific operator flag, not a seed API. Only the ordinary canonical homepage
+// can warm this production deploy. No request data participates in the import.
+const releaseInitialization = new WeakMap();
+export function warmCrmRelease(DB,req,production,env=process.env,log=console){
+  const url=new URL(req.url);
+  if(!DB||production!==true||env.VERCEL_ENV!=='production'||req.method!=='GET'||
+      url.origin!==canonicalOrigin||url.pathname!=='/'||url.search||
+      env.UNICARE_CRM_SEED_ON_DEPLOY!==volumeRelease) return;
+  let running=releaseInitialization.get(DB);
+  if(!running){
+    running=(async()=>{
+      await installVolumeOnAdminRead(DB,log);
+      try{
+        const rows=await referenceDirectory(DB);
+        const eligible=rows.filter(r=>r.bookable===false&&r.reference_only===true);
+        const hospitals=eligible.filter(r=>r.type==='hospital').length;
+        const clinics=eligible.filter(r=>r.type==='clinic').length;
+        if(rows.length!==70||hospitals!==20||clinics!==50)throw Error('Unexpected directory counts');
+        log.info('UniCare Cairo reference volume:',JSON.stringify({state:'installed',hospitals,clinics}));
+      }catch{log.warn('UniCare Cairo reference volume:',JSON.stringify({state:'blocked'}));}
+    })();
+    releaseInitialization.set(DB,running);
+  }
+  return running;
+}
 function missing(req, databaseError = false) {
   const u = new URL(req.url);
   const preview=(data)=>Response.json(data,{headers:{'cache-control':'no-store','x-robots-tag':'noindex, nofollow'}});
@@ -97,7 +123,10 @@ export async function handle(input) {
   try { DB = await database(); }
   catch { databaseError=true; }
   if (!DB && url.pathname.startsWith('/api/')) return missing(req,databaseError);
+  await warmCrmRelease(DB,req,PRODUCTION);
+  const mayLoadCrmVolume=!!DB && qualifiesVolumeAdminRead(req,{production:PRODUCTION,canonical:canonicalOrigin,seed:process.env.UNICARE_CRM_VOLUME_SEED});
   return worker.fetch(req, {
+    CRM_VOLUME:mayLoadCrmVolume?()=>installVolumeOnAdminRead(DB):null,
     ASSETS, DB, PRODUCTION, CONTACT_READY:PRODUCTION && contactReady(process.env,url.origin),
     ACCOUNT_RECOVERY: {enabled:process.env.UNICARE_RECOVERY_LIVE,secret:process.env.UNICARE_RECOVERY_SECRET,apiKey:process.env.RESEND_API_KEY,trustProxy:process.env.VERCEL==='1'},
     UNICARE_ADMIN_PASSWORD: process.env.UNICARE_ADMIN_PASSWORD,

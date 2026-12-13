@@ -56,12 +56,13 @@ export function dashboardMarkup(data,articles,inputError=false){
  const cards=actions.map(([key,label,id])=>'<div class="dash-metric"><span>'+label+'</span><strong>'+(data?fmt(number(data.totals[key])):'—')+'</strong>'+go('View '+label.toLowerCase(),id)+'</div>').join('');
  return '<div class="crm-dash"><header class="dash-heading"><div><p>UniCare administration</p><h1>CRM dashboard</h1><div>Track reservations, care listings, and publishing at a glance.</div></div><div class="dash-refresh">'+(stamp?'<small>Updated '+esc(stamp)+'</small>':'')+'<button type="button" class="secondary" data-action="cms-refresh">Refresh dashboard</button></div></header>'+
   '<p class="dash-note">Insights reflect demo data. Claims and payments are simulated.</p>'+
+  (data?.sampleReservations?'<p class="dash-note">'+fmt(number(data.sampleReservations))+' read-only simulated reservations and their synthetic records are included in these counts.</p>':'')+
   (inputError?'<p class="notice-box" role="status">Insights are temporarily unavailable. Refresh to try again.</p>':'')+
   '<div class="dash-metrics">'+cards+'</div>'+
   (data?'<div class="dash-charts" aria-label="CRM insight charts">'+
     block('appointments','Upcoming appointments','Confirmed visits over the next 14 days, by Cairo appointment date.',line(data.upcoming))+
     block('status','Reservation status','All stored reservations, grouped by current status.',donut(data.reservations))+
-    block('network','Facility directory','Active listings by facility type.',bars(data.network))+
+    block('network','Facility directory','Published and sample listings by facility type.',bars(data.network))+
     block('claims','Insurance claims','Submitted versus paid demo claims, across all reservations.',stacked(data.claims))+'</div>':'')+
   '<div class="dash-feed">'+carousel(data?.news??[])+articlesList(articles)+'</div></div>';
 }

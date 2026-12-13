@@ -4,11 +4,13 @@ import {articles} from '../public/blog-seed.mjs';
 import {blogPhotos} from './blog-photos.mjs';
 import {legacy} from './blog-legacy.mjs';
 import {facilityDetails} from '../public/facility-seed.mjs';
+import {referenceFacilities} from './reference-facilities.mjs';
 const json=(o,status=200,h={})=>Response.json(o,{status,headers:{'x-robots-tag':'noindex, nofollow','cache-control':'no-store','x-content-type-options':'nosniff',...h}});
 const list=async (db,kind)=>(await db.prepare('SELECT id,data FROM records WHERE kind=? ORDER BY id').bind(kind).all()).results.map(r=>({...JSON.parse(r.data),id:r.id}));
 const entry=async(db,k,id)=>{const r=await db.prepare('SELECT data FROM records WHERE kind=? AND id=?').bind(k,id).first();return r?{...JSON.parse(r.data),id}:null};
 const save=(db,k,id,data)=>db.prepare('INSERT INTO records(kind,id,data) VALUES (?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data').bind(k,id,JSON.stringify(data)).run();
 const clean=(v,n=100)=>typeof v==='string'?v.trim().slice(0,n):'';
+const isVolumeFixture=id=>typeof id==='string'&&id.toLowerCase().startsWith('qa-live-');
 const key=v=>/^[A-Za-z0-9_-]{1,64}$/.test(v??'');
 const bad=(s,c=400)=>{throw Object.assign(new Error(s),{code:c})};
 const enc=new TextEncoder();
@@ -18,13 +20,13 @@ async function hash(pass,salt){const k=await crypto.subtle.importKey('raw',enc.e
 async function tokenKey(token){return hex(await crypto.subtle.digest('SHA-256',enc.encode(token)))}
 const safeUser=a=>({id:a.id,username:a.username,role:a.role,display:a.display,lookup:!!a.lookup});
 const cookie=r=>r.headers.get('cookie')?.match(/(?:^|; )uc_session=([A-Za-z0-9-]{36})(?:;|$)/)?.[1];
-async function auth(db,r){const x=cookie(r);if(!x)return null;return db.prepare('SELECT a.* FROM accounts a JOIN sessions s ON s.account_id=a.id WHERE s.token=? AND s.expires>? AND a.active=1').bind(await tokenKey(x),Date.now()).first()}
+async function auth(db,r){const x=cookie(r);if(!x)return null;return db.prepare("SELECT a.* FROM accounts a JOIN sessions s ON s.account_id=a.id WHERE s.token=? AND s.expires>? AND a.active=1 AND a.id NOT GLOB 'qa-live-*'").bind(await tokenKey(x),Date.now()).first()}
 const audit=(db,a,event,subject)=>db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').bind(uid(),a.id,event,subject,new Date().toISOString()).run();
 const bulkKinds=new Set(['article','social','doctor','facility']);
 async function archiveCmsSelection(db,actor,session,b){
  if(!b||!bulkKinds.has(b.kind)||b.action!=='archive')bad('Bulk archive is available only for articles, social links, doctors and facilities.');
  const {kind,ids}=b;
- if(!Array.isArray(ids)||ids.length<1||ids.length>50||ids.some(id=>typeof id!=='string'||!key(id))||new Set(ids).size!==ids.length)bad('Select 1–50 distinct row IDs.');
+ if(!Array.isArray(ids)||ids.length<1||ids.length>50||ids.some(id=>typeof id!=='string'||!key(id)||isVolumeFixture(id))||new Set(ids).size!==ids.length)bad('Select 1–50 distinct row IDs.');
  const selection=JSON.stringify(ids),active="json_extract(data,'$.active')=1";
  // The same predicate is checked in a write transaction and on the UPDATE itself.
  // Keep provider references, booking/claim snapshots, documents, and audit history intact.
@@ -151,7 +153,7 @@ async function assignedCoverage(db,target,record){
 }
 async function privateDetail(db,target,admin){
  const stored=await entry(db,'private-profile',target.id)||{};
- const editable=allowedProfileKeys(target.role,admin);
+ const editable=isVolumeFixture(target.id)?[]:allowedProfileKeys(target.role,admin);
  const keys=(target.role==='doctor'?doctorKeys:patientKeys).filter(k=>!admin||!clinicalKeys.includes(k));
  const values=Object.fromEntries(keys.map(k=>[k,stored[k]||'']));
  if(!values.avatar)values.avatar=profileChoices.avatar[parseInt((await tokenKey(target.id)).slice(0,2),16)%4];
@@ -213,6 +215,15 @@ async function migrateCrmNews(db){
   db.prepare("INSERT OR IGNORE INTO records(kind,id,data) VALUES ('internal',?,'{}')").bind(marker)
  ]);
 }
+export async function referenceDirectory(db){
+ const kind='reference-facility';
+ const existing=await list(db,kind);
+ if(existing.length===referenceFacilities.length)return existing;
+ await db.prepare(`INSERT OR IGNORE INTO records(kind,id,data)
+  SELECT 'reference-facility', json_extract(value,'$.id'), value FROM json_each(?)`)
+  .bind(JSON.stringify(referenceFacilities)).run();
+ return list(db,kind);
+}
 async function crmDashboard(db){
  const now=cairoNow(),today=now.slice(0,10);
  const {results}=await db.prepare(`
@@ -230,10 +241,11 @@ async function crmDashboard(db){
   UNION ALL SELECT 'claim', CASE json_extract(data,'$.claim') WHEN 'Submitted' THEN 'Submitted' WHEN 'Paid (demo)' THEN 'Paid (demo)' END, count(*)
    FROM bookings WHERE json_extract(data,'$.claim') IN ('Submitted','Paid (demo)') GROUP BY 2
   UNION ALL SELECT 'network', CASE json_extract(data,'$.type') WHEN 'Hospital' THEN 'Hospitals' WHEN 'Clinic' THEN 'Clinics' WHEN 'Laboratory' THEN 'Laboratories' ELSE 'Other' END, count(*)
-   FROM records WHERE kind='facility' AND json_extract(data,'$.active')=1 GROUP BY 2
+   FROM records WHERE kind='facility' AND (json_extract(data,'$.active')=1 OR id GLOB 'qa-live-*') GROUP BY 2
   UNION ALL SELECT 'total', kind, count(*) FROM records
-   WHERE kind IN ('facility','doctor','article') AND json_extract(data,'$.active')=1 GROUP BY kind
-  UNION ALL SELECT 'total','patient',count(*) FROM accounts WHERE role='patient' AND active=1
+   WHERE kind IN ('facility','doctor','article') AND (json_extract(data,'$.active')=1 OR id GLOB 'qa-live-*') GROUP BY kind
+  UNION ALL SELECT 'total','patient',count(*) FROM accounts WHERE role='patient' AND (active=1 OR id GLOB 'qa-live-*')
+  UNION ALL SELECT 'sample','reservations',count(*) FROM bookings WHERE id GLOB 'qa-live-*'
   ORDER BY group_id,label
  `).bind(today,today,today,today,now).all();
  const group=id=>results.filter(x=>x.group_id===id).map(({label,count})=>({label,count:Number(count)}));
@@ -242,7 +254,7 @@ async function crmDashboard(db){
   return labels.map(label=>({label,count:counts.get(label)??0})).filter(r=>r.label!=='Other'||r.count>0);
  };
  const news=(await list(db,'crm-news')).filter(r=>r.active===true).slice(0,8).map(({tag,title,copy,cta,section,image,alt,source})=>({tag,title,copy,cta,section,image,alt,source}));
- return {updatedAt:new Date().toISOString(),news,totals:Object.fromEntries(group('total').map(({label,count})=>[label,count])),
+ return {updatedAt:new Date().toISOString(),news,sampleReservations:Number(group('sample')[0]?.count??0),totals:Object.fromEntries(group('total').map(({label,count})=>[label,count])),
   upcoming:group('upcoming'),reservations:series('reservation',['Confirmed','Attended','Cancelled','No show','Other']),
   network:series('network',['Hospitals','Clinics','Laboratories','Other']),claims:series('claim',['Submitted','Paid (demo)'])};
 }
@@ -265,7 +277,7 @@ async function reservationQuote(db,patient,b){
  const slot=await db.prepare('SELECT * FROM slots WHERE id=? AND '+unblocked).bind(b.slot||'').first();
  if(!slot||slot.date+' '+slot.time<=cairoNow())bad('Choose a future open slot.');
  const doctor=await entry(db,'doctor',slot.doctor),facility=doctor&&await entry(db,'facility',doctor.facility);
- if(!doctor?.active||!facility?.active)bad('Provider unavailable.');
+ if(!doctor?.active||!facility?.active||isVolumeFixture(doctor.id)||isVolumeFixture(facility.id))bad('Provider unavailable.');
  let insurer=null,policy=null;
  if(b.plan!=='self'){
   policy=await entry(db,'private-profile',patient);
@@ -412,6 +424,7 @@ async function sitePage(u,env){
  }
  const path=raw==='/index.html'?'/':raw.replace(/\/$/,'')||'/';
  const found=path.match(/^\/(facility|doctor|article)\/([A-Za-z0-9_-]{1,64})$/);
+ if(found&&['facility','doctor'].includes(found[1])&&isVolumeFixture(found[2]))return new Response('Page not found.',{status:404,headers:{'x-robots-tag':'noindex','cache-control':'no-store'}});
  if(!found&&!Object.hasOwn(PAGE_META,path))return new Response('Page not found.',{status:404,headers:{'x-robots-tag':'noindex'}});
  const db=env.DB,origin=env.PRODUCTION===true?canonicalOrigin:u.origin,canonical=origin+path,ogType=found?.[1]==='article'?'article':'website';
  let [heading,description]=PAGE_META[path]??['UniCare directory listing','Explore fictional provider details and patient resources.'];
@@ -494,7 +507,7 @@ export default {async fetch(req,env){
   if(path==='/api/login'&&m==='POST'){
    const b=await body(),username=clean(b.username,48).toLowerCase(),pw=clean(b.password,100);
    const r=await db.prepare('SELECT * FROM accounts WHERE username=? AND active=1').bind(username).first();
-   if(!r||await hash(pw,r.salt)!==r.secret)bad('Demo username or password is incorrect.',401);
+   if(!r||isVolumeFixture(r.id)||await hash(pw,r.salt)!==r.secret)bad('Demo username or password is incorrect.',401);
    return setSession(r,b.remember===true);
   }
   if(path==='/api/register'&&m==='POST'){
@@ -508,16 +521,16 @@ export default {async fetch(req,env){
   }
   if(path==='/api/catalog'&&m==='GET'){
    const [facilities,doctors,insurers,pages,blog]=await Promise.all(['facility','doctor','insurer','page','article'].map(k=>list(db,k)));
-   return json({facilities:facilities.filter(x=>x.active),doctors:doctors.filter(x=>x.active).map(({account,...d})=>d),insurers:insurers.filter(x=>x.active),pages:pages.filter(x=>x.active),articles:blog.filter(x=>x.active).map(({body,...x})=>presentArticle(x))});
+   return json({facilities:facilities.filter(x=>x.active&&!isVolumeFixture(x.id)),doctors:doctors.filter(x=>x.active&&!isVolumeFixture(x.id)).map(({account,...d})=>d),insurers:insurers.filter(x=>x.active),pages:pages.filter(x=>x.active),articles:blog.filter(x=>x.active).map(({body,...x})=>presentArticle(x))});
   }
   if(path==='/api/article'&&m==='GET'){const r=await entry(db,'article',u.searchParams.get('id'));if(!r?.active)bad('Article not found.',404);return json(presentArticle(r));}
   if(path==='/api/availability'&&m==='GET'){
-   const d=await entry(db,'doctor',u.searchParams.get('doctor'));if(!d?.active)bad('Doctor unavailable.',404);
+   const d=await entry(db,'doctor',u.searchParams.get('doctor'));if(!d?.active||isVolumeFixture(d.id))bad('Doctor unavailable.',404);
    const rr=await db.prepare("SELECT id,date,time FROM slots WHERE doctor=? AND date||' '||time>? AND "+unblocked+" AND "+unbooked+" ORDER BY date,time LIMIT 120").bind(d.id,cairoNow()).all();return json({slots:rr.results});
   }
   if(path==='/api/quote'&&m==='POST'){
    const b=await body(),f=await entry(db,'facility',b.facility),i=b.plan==='self'?null:await entry(db,'insurer',b.plan);
-   if(!f?.active||(b.plan!=='self'&&!i?.active))bad('Pick a listed facility and plan.');return json(quote(f,i));
+   if(!f?.active||isVolumeFixture(f.id)||(b.plan!=='self'&&!i?.active))bad('Pick a listed facility and plan.');return json(quote(f,i));
   }
   if(path==='/api/calendar'){
    require('doctor','admin');
@@ -590,10 +603,10 @@ export default {async fetch(req,env){
   }
   if(path==='/api/bookings'&&m==='GET'){
    require('patient','doctor','facility','admin','insurer');
-   const scope=({patient:'patient=?',doctor:"EXISTS(SELECT 1 FROM records WHERE kind='doctor' AND id=json_extract(bookings.data,'$.doctor') AND json_extract(data,'$.account')=?)",facility:"json_extract(data,'$.facility')=(SELECT json_extract(data,'$.facility') FROM records WHERE kind='manager' AND id=?)",admin:'1',insurer:"json_extract(data,'$.status') NOT IN ('Self-pay','Out of network')"})[a.role];
+   const scope=({patient:'patient=?',doctor:"EXISTS(SELECT 1 FROM records WHERE kind='doctor' AND id=json_extract(bookings.data,'$.doctor') AND json_extract(data,'$.account')=?)",facility:"json_extract(data,'$.facility')=(SELECT json_extract(data,'$.facility') FROM records WHERE kind='manager' AND id=?)",admin:'1',insurer:"id NOT GLOB 'qa-live-*' AND json_extract(data,'$.status') NOT IN ('Self-pay','Out of network')"})[a.role];
    const stmt=db.prepare('SELECT * FROM bookings WHERE '+scope+' ORDER BY rowid DESC');
    const rows=(await (['admin','insurer'].includes(a.role)?stmt:stmt.bind(a.id)).all()).results;
-   return json({bookings:rows.map(r=>{const p=JSON.parse(r.data),base={...rowJSON(r),receipt:receipt(p,r.state),financial:financial(p,r.state),actions:permittedActions(a,r,p)};
+   return json({bookings:rows.map(r=>{const p=JSON.parse(r.data),base={...rowJSON(r),receipt:receipt(p,r.state),financial:financial(p,r.state),actions:isVolumeFixture(r.id)?[]:permittedActions(a,r,p)};
     delete base.patient;delete base.version;delete base.planId;
     if(a.role!=='admin'&&base.events)base.events=base.events.map(({at,role,action})=>({at,role,action}));
     if(['doctor','insurer'].includes(a.role)){delete base.entries;delete base.events;}
@@ -601,7 +614,8 @@ export default {async fetch(req,env){
   }
   if(path==='/api/booking-action'&&m==='POST'){
    require('patient','doctor','facility','insurer','admin');const b=await body(),r=await db.prepare('SELECT * FROM bookings WHERE id=?').bind(b.id||'').first();
-   if(!r)bad('Reservation unavailable.',404);
+   if(!r||(isVolumeFixture(r.id)&&a.role!=='admin'))bad('Reservation unavailable.',404);
+   if(isVolumeFixture(r.id))bad('Simulated fixture reservations are read-only.',409);
    const p=JSON.parse(r.data);if(!await bookingScope(db,a,p,r.patient))bad('Reservation unavailable.',403);
    if(!permittedActions(a,r,p).includes(b.action))bad('Action unavailable at this stage.',409);
    p.receipt??=receipt(p,r.state);
@@ -635,6 +649,7 @@ export default {async fetch(req,env){
    if(!target)bad('Profile unavailable.',404);
    if(m==='GET')return json(await privateDetail(db,target,admin));
    if(m==='POST'){
+    if(isVolumeFixture(id))bad('Simulated fixture profiles are read-only.',409);
     const patch=await body(),allowed=allowedProfileKeys(target.role,admin);
     if(!patch||typeof patch!=='object'||Array.isArray(patch)||!Object.entries(patch).every(([k,v])=>allowed.includes(k)&&(v===''||profileChoices[k].includes(v))))bad('Choose the supplied sample options.');
     if(patch.plan&&!(await entry(db,'insurer',patch.plan))?.active)bad('Choose an active sample plan.');
@@ -719,10 +734,16 @@ export default {async fetch(req,env){
    const b=await body();if(!['Directory feedback','Demo access','Partnership enquiry'].includes(b.topic))bad('Choose a sample topic.');
    const id=uid();await save(db,'contact',id,{topic:b.topic,created:new Date().toISOString(),status:'New sample request'});return json({reference:id.slice(0,8),ok:true},201);
   }
-  if(path==='/api/cms/dashboard'&&m==='GET'){require('admin');return json(await crmDashboard(db));}
+  if(path==='/api/cms/dashboard'&&m==='GET'){
+   require('admin');
+   let fixture;
+   if(typeof env.CRM_VOLUME==='function')try{fixture=await env.CRM_VOLUME();}catch{fixture={state:'blocked'};}
+   return json({...await crmDashboard(db),...(fixture?{fixture}:{})});
+  }
   if(path==='/api/cms'&&m==='GET'){
    require('admin');const kind=u.searchParams.get('kind');
-   if(kind==='account'){const rr=await db.prepare('SELECT id,username,display,role,active FROM accounts ORDER BY id').all();const assignmentRows=await db.prepare("SELECT id,json_extract(data,'$.plan') AS plan,json_extract(data,'$.status') AS status FROM records WHERE kind='private-profile'").all();const profiles=new Map(assignmentRows.results.map(p=>[p.id,p]));const plans=await list(db,'insurer');return json({rows:rr.results.map(r=>{const p=profiles.get(r.id),ins=plans.find(i=>i.id===p?.plan);return {...r,company:ins?.name,plan:ins?.plan,assignmentStatus:p?.status};})});}
+   if(kind==='reference-facility')return json({rows:await referenceDirectory(db)});
+   if(kind==='account'){const rr=await db.prepare('SELECT id,username,display,role,active FROM accounts ORDER BY id').all();const assignmentRows=await db.prepare("SELECT id,json_extract(data,'$.plan') AS plan,json_extract(data,'$.status') AS status FROM records WHERE kind='private-profile'").all();const profiles=new Map(assignmentRows.results.map(p=>[p.id,p]));const plans=await list(db,'insurer');return json({rows:rr.results.map(r=>{const p=profiles.get(r.id),ins=plans.find(i=>i.id===p?.plan);return {...r,qaFixture:isVolumeFixture(r.id),company:ins?.name,plan:ins?.plan,assignmentStatus:p?.status};})});}
    if(kind==='claim'){
     const rr=await db.prepare("SELECT state,data FROM bookings ORDER BY rowid DESC LIMIT 100").all();
     return json({rows:rr.results.map(r=>{const {facilityName,date,approval,claim,plan}=JSON.parse(r.data);return {facilityName,date,approval,claim,plan,reservation:r.state}})});
@@ -738,6 +759,7 @@ export default {async fetch(req,env){
   }
   if(path==='/api/cms'&&m==='POST'){
    require('admin');const b=await body(),kind=b.kind,id=clean(b.id,64);if(!key(id))bad('Use an alphanumeric or hyphenated ID.');
+   if(isVolumeFixture(id))bad('Simulated fixture rows are read-only and cannot be enabled.',409);
    if(kind==='account'){if(id===a.id)bad('You cannot change your own admin account here.');const n=await db.prepare("UPDATE accounts SET active=? WHERE id=? AND role<>'admin'").bind(b.active?1:0,id).run();if(!n.meta.changes)bad('No editable account with that ID.',404);await audit(db,a,'changed demo account status',id);return json({ok:true,id});}
    if(!masters.includes(kind))bad('Invalid CMS category.');
    const prev=await entry(db,kind,id),src=b.fields??{};let data;
@@ -745,7 +767,7 @@ export default {async fetch(req,env){
     if(!['Hospital','Clinic','Laboratory'].includes(src.type))bad('Choose a facility type.');
     data={...prev,name:clean(src.name,85),ar:clean(src.name,85),type:src.type,region:clean(src.region,40),specialty:clean(src.specialty,45),fee:Math.max(0,Math.min(10000,Number(src.fee)||0)),description:clean(src.description,300),district:clean(src.district,80),hours:clean(src.hours,75),net:String(src.net??'').split(',').filter(x=>/^[012]$/.test(x.trim())).map(Number),prior:src.prior===true,services:prev?.services??[],gallery:prev?.gallery??[]};
    }else if(kind==='doctor'){
-    const fac=await entry(db,'facility',src.facility);if(!fac)bad('Facility ID does not exist.');
+    const fac=await entry(db,'facility',src.facility);if(!fac||isVolumeFixture(fac.id))bad('Facility ID does not exist.');
     if(src.account&&!await db.prepare("SELECT id FROM accounts WHERE id=? AND role='doctor' AND active=1").bind(src.account).first())bad('Doctor account does not exist.');
     data={display:clean(src.display,75),facility:fac.id,specialty:clean(src.specialty,60),bio:clean(src.bio,350),account:clean(src.account,48)};
    }else if(kind==='insurer'){if(!['0','1','2'].includes(id))bad('Use one of the three sample plan IDs, 0, 1, or 2.');data={name:clean(src.name,85),plan:clean(src.plan,45)};}

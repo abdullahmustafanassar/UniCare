@@ -8,10 +8,11 @@ const {articles}=await import('../public/blog-seed.mjs');
 const {facilityDetails}=await import('../public/facility-seed.mjs');
 const {legacy}=await import('./blog-legacy.mjs');
 const {blogPhotos}=await import('./blog-photos.mjs');
+const {referenceFacilities}=await import('./reference-facilities.mjs');
 const brand=await readFile('worker/email-brand.mjs','utf8');
 const recovery=(await readFile('worker/account-recovery.mjs','utf8')).split('\n').filter(x=>!x.startsWith('import ')).join('\n');
 const src=(await readFile('worker/index.mjs','utf8')).split('\n').filter(x=>!x.startsWith('import ')).join('\n');
-await writeFile('dist/server/index.js','const ASSETS='+JSON.stringify(assets)+', initialProviders='+JSON.stringify(providers)+', initialPlans='+JSON.stringify(plans)+', articles='+JSON.stringify(articles)+', legacy='+JSON.stringify(legacy)+', blogPhotos='+JSON.stringify(blogPhotos)+', facilityDetails='+JSON.stringify(facilityDetails)+';\n'+brand+'\n'+recovery+'\n'+src);
+await writeFile('dist/server/index.js','const ASSETS='+JSON.stringify(assets)+', initialProviders='+JSON.stringify(providers)+', initialPlans='+JSON.stringify(plans)+', articles='+JSON.stringify(articles)+', legacy='+JSON.stringify(legacy)+', blogPhotos='+JSON.stringify(blogPhotos)+', facilityDetails='+JSON.stringify(facilityDetails)+', referenceFacilities='+JSON.stringify(referenceFacilities)+';\n'+brand+'\n'+recovery+'\n'+src);
 await cp('.openai/hosting.json','dist/.openai/hosting.json').catch(e=>{if(e.code!=='ENOENT')throw e;});
 await cp('drizzle','dist/drizzle',{recursive:true});
 
