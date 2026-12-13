@@ -8,7 +8,7 @@ export function renderUniCareEmail({eyebrow,title,preview,body}){
  '<table width="100%" role="presentation" cellspacing="0" cellpadding="0" style="background:#f0faff"><tr><td align="center" style="padding:22px 10px">'+
  '<table width="100%" role="presentation" cellspacing="0" cellpadding="0" style="max-width:600px;background:#fff;border:1px solid #c7e7f5;border-radius:14px;border-collapse:separate;overflow:hidden">'+
  '<tr><td bgcolor="#102b46" style="padding:0;background:#102b46;color:#fff">'+
- '<img alt="UniCare — Find Care in One Place" src="'+emailBrandSite+'/unicare-email-header.png?v=blue-2fbfff" width="600" style="display:block;width:100%;max-width:600px;height:auto;color:#fff;font-size:18px;font-weight:bold;line-height:1.35;border:0"></td></tr>'+
+ '<img alt="UniCare — Find Care in One Place" src="'+emailBrandSite+'/unicare-email-header-cover.png" width="600" style="display:block;width:100%;max-width:600px;height:auto;color:#fff;font-size:18px;font-weight:bold;line-height:1.35;border:0"></td></tr>'+
  '<tr><td style="padding:24px 22px 28px"><p style="color:#075e88;font-size:12px;font-weight:bold;letter-spacing:1.4px;line-height:1.4;text-transform:uppercase;margin:0 0 8px">'+emailBrandEscape(eyebrow)+'</p>'+
  '<h1 style="margin:0 0 13px;font-size:26px;line-height:1.25;color:#102b46">'+emailBrandEscape(title)+'</h1>'+body+'</td></tr>'+
  '<tr><td bgcolor="#102b46" style="padding:20px 22px;color:#e3f3fe;background:#102b46"><p style="margin:0 0 8px;font-size:13px;font-weight:bold">UniCare Egypt</p>'+
