@@ -1,3 +1,4 @@
+import {isArabicPath, stripLocalePath, ucareLocaleHref, ucLanguageSwitch, ucArabicFooterAndNav, ucArabicIndexedPaths, ucArabicMetadata} from '../public/locale.mjs';
 import {handleAccountRecovery} from './account-recovery.mjs';
 import {providers as initialProviders,plans as initialPlans} from '../public/engine.mjs';
 import {articles} from '../public/blog-seed.mjs';
@@ -403,7 +404,8 @@ async function approvedArticles(db){
 const HTML_HEADERS={'content-type':'text/html; charset=utf-8','x-robots-tag':'noindex, nofollow','cache-control':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"};
 async function sitePage(u,env){
  const assets=env.ASSETS??(typeof ASSETS==='undefined'?{}:ASSETS);
- const raw=u.pathname;
+ const raw=u.pathname,arabic=isArabicPath(raw);
+ const localRaw=stripLocalePath(raw);
  const production=env.PRODUCTION===true && u.origin===canonicalOrigin;
  if(raw==='/robots.txt'){
   const rules=production?'Allow: /\nDisallow: /api/\nSitemap: '+canonicalOrigin+'/sitemap.xml':'Disallow: /';
@@ -414,7 +416,7 @@ async function sitePage(u,env){
   let vetted;
   try{vetted=await approvedArticles(env.DB);}
   catch{return new Response('Sitemap temporarily unavailable.',{status:503,headers:{'x-robots-tag':'noindex','cache-control':'no-store'}});}
-  const paths=[...publicPages,...vetted.map(a=>'/article/'+a.id)];
+  const paths=[...publicPages,...ucArabicIndexedPaths.map(p=>ucareLocaleHref(p,'ar')),...vetted.map(a=>'/article/'+a.id)];
   const urls=paths.map(path=>'<url><loc>'+canonicalOrigin+escapeHTML(path)+'</loc></url>').join('');
   return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+urls+'</urlset>',{headers:{'content-type':'application/xml; charset=utf-8'}});
  }
@@ -422,11 +424,13 @@ async function sitePage(u,env){
   const [type,a]=assets[raw];
   return new Response(from64(a),{headers:{'content-type':type,'cache-control':raw.startsWith('/favicon')||raw==='/apple-touch-icon.png'?'public, max-age=3600':raw.startsWith('/blog-photos/')?'public, max-age=86400':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
  }
- const path=raw==='/index.html'?'/':raw.replace(/\/$/,'')||'/';
+ const path=raw==='/index.html'?'/':localRaw.replace(/\/$/,'')||'/';
  const found=path.match(/^\/(facility|doctor|article)\/([A-Za-z0-9_-]{1,64})$/);
  if(found&&['facility','doctor'].includes(found[1])&&isVolumeFixture(found[2]))return new Response('Page not found.',{status:404,headers:{'x-robots-tag':'noindex','cache-control':'no-store'}});
  if(!found&&!Object.hasOwn(PAGE_META,path))return new Response('Page not found.',{status:404,headers:{'x-robots-tag':'noindex'}});
- const db=env.DB,origin=env.PRODUCTION===true?canonicalOrigin:u.origin,canonical=origin+path,ogType=found?.[1]==='article'?'article':'website';
+ if(arabic&&(path==='/cms'||found?.[1]==='article'))return new Response(null,{status:308,headers:{location:path+u.search,'x-robots-tag':'noindex'}});
+ if(arabic&&raw!==ucareLocaleHref(path,'ar'))return new Response(null,{status:308,headers:{location:ucareLocaleHref(path,'ar')+u.search}});
+ const db=env.DB,origin=env.PRODUCTION===true?canonicalOrigin:u.origin,canonical=origin+ucareLocaleHref(path,arabic?'ar':'en'),ogType=found?.[1]==='article'?'article':'website';
  let [heading,description]=PAGE_META[path]??['UniCare directory listing','Explore fictional provider details and patient resources.'];
  let status=200,content='',social=[],reviewedArticle=false,blogReady=false;
  if(!db&&found?.[1]==='article'){
@@ -464,13 +468,35 @@ async function sitePage(u,env){
    const entries=path==='/blog'?blogEntries:path==='/hospitals'||path==='/clinics'||path==='/directory'?initialProviders.filter(p=>path==='/directory'||p.type===(path==='/hospitals'?'Hospital':'Clinic')).slice(0,8).map(p=>['/facility/'+p.id,p.name]):[['/hospitals','Hospitals'],['/clinics','Clinics'],['/insurance','Medical Insurance'],['/blog','Medical Blog']];
    content='<section class="shell section"><ul class="server-links">'+entries.map(([url,label])=>'<li><a href="'+escapeHTML(url)+'">'+escapeHTML(label)+'</a></li>').join('')+'</ul></section>';
  }
- const values={TITLE:escapeHTML(heading+' | UniCare Egypt'),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:footerSocial(social),YEAR:new Date().getUTCFullYear()};
- const indexable=production && raw===path && !u.search && status===200 &&
-   (reviewedArticle || (publicPages.includes(raw) && (raw!=='/blog' || blogReady)));
+ if(arabic){
+  if(status!==200){heading='الصفحة غير متاحة';description='لم نجد هذه الصفحة أو البيانات المطلوبة.';}
+  else if(Object.hasOwn(ucArabicMetadata,path)){[heading,description]=ucArabicMetadata[path];}
+  else if(found){description=found[1]==='doctor'?'ملف طبيب تجريبي وعرض المواعيد. بيانات الطبيب معروضة باللغة الإنجليزية.':'تفاصيل منشأة تجريبية والأطباء المتاحون. بيانات المنشأة معروضة باللغة الإنجليزية.';}
+  if(status===200){
+   if(path==='/')content='<section class="shell section"><h2>كل ما تحتاجه في مكان واحد</h2><div class="grid">'+[
+     ['/ar/hospitals','استكشف المستشفيات','تصفّح الدليل التجريبي حسب المكان والقسم، وتعرّف على تخصصات المنشأة والأطباء.'],
+     ['/ar/clinics','تصفّح العيادات','ابحث عن الخدمات وقارن المواقع قبل طلب موعد تجريبي.'],
+     ['/ar/insurance','افهم تغطية التأمين','تعرّف على الفرق بين حجز موعد وموافقة التأمين، وكيف تؤثر الشبكة في التكلفة.'],
+     ['/ar/blog','أدلة التثقيف الصحي','اطّلع على مقالات باللغة الإنجليزية حول الاستعداد للمواعيد والسجلات الصحية.']
+   ].map(([href,label,copy])=>'<article class="panel"><h3><a href="'+href+'">'+label+'</a></h3><p>'+copy+'</p></article>').join('')+'</div></section>';
+   else if(path==='/about')content='<section class="shell section"><div class="two"><article class="panel"><h2>كيف يساعدك يوني كير؟</h2><p>استعرض المستشفيات والعيادات والأطباء التجريبيين، وتعرّف على أثر خطة التأمين في التكلفة قبل تجربة الحجز.</p><p><a href="/ar/directory">استكشف دليل مقدمي الرعاية</a></p></article><article class="panel"><h2>الاطلاع قبل الحجز</h2><p>ابدأ بأدلة التثقيف الصحي حول المواعيد والسجلات والتأمين. هذه النسخة التجريبية لا تقدّم إحالات أو حجوزات طبية حقيقية.</p><p><a href="/ar/blog">تصفح المدونة الطبية</a></p></article></div></section>';
+   else if(path==='/blog')content='<section class="shell section"><p>المقالات المنشورة متاحة حاليًا باللغة الإنجليزية.</p>'+content.replace(/<ul class="server-links">/,'<ul class="server-links" lang="en" dir="ltr">').replace(/^<section class="shell section">/,'').replace(/<\/section>$/,'')+'</section>';
+   else if(['/directory','/hospitals','/clinics'].includes(path))content=content.replace(/href="\/facility\//g,'href="/ar/facility/').replace(/<ul class="server-links">/,'<ul class="server-links" lang="en" dir="ltr">');
+  }
+ }
+ const values={TITLE:escapeHTML(heading+(arabic?' | يوني كير مصر':' | UniCare Egypt')),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:footerSocial(social),YEAR:new Date().getUTCFullYear()};
+ const indexable=production && raw===ucareLocaleHref(path,arabic?'ar':'en') && !u.search && status===200 &&
+   (arabic?ucArabicIndexedPaths.includes(path):(reviewedArticle || (publicPages.includes(raw) && (raw!=='/blog' || blogReady))));
+ values.LANGUAGE_SWITCH=ucLanguageSwitch(path,arabic);
+ values.LANGUAGE_ALTERNATES=indexable&&ucArabicIndexedPaths.includes(path)?
+  [['en',path],['ar',ucareLocaleHref(path,'ar')],['x-default',path]].map(([l,p])=>'<link rel="alternate" hreflang="'+l+'" href="'+origin+p+'">').join(''):'';
+ if(arabic&&status===200&&content)values.HEADING=escapeHTML(heading);
  values.PUBLIC_FALLBACK=status===200&&content&&(publicPages.includes(path)||found?.[1]==='article')?' data-public-fallback':'';
  values.ROBOTS=indexable?"index,follow":"noindex,nofollow";
- const html=new TextDecoder().decode(from64(assets['/index.html'][1])).replace(/%%([A-Z_]+)%%/g,(_,k)=>values[k]??'');
- const headers={...HTML_HEADERS,"x-robots-tag":indexable?"index, follow":"noindex, nofollow"};
+ let template=new TextDecoder().decode(from64(assets['/index.html'][1]));
+ if(arabic)template=ucArabicFooterAndNav(template).replace('<html lang="en"','<html lang="ar" dir="rtl"');
+ const html=template.replace(/%%([A-Z_]+)%%/g,(_,k)=>values[k]??'');
+ const headers={...HTML_HEADERS,"content-language":arabic?"ar":"en","x-robots-tag":indexable?"index, follow":"noindex, nofollow"};
  if(path==='/contact'&&production&&env.CONTACT_READY===true){
    headers['content-security-policy']=HTML_HEADERS['content-security-policy']
      .replace("script-src 'self'","script-src 'self' https://challenges.cloudflare.com")

@@ -3,7 +3,7 @@ const fmt=n=>new Intl.NumberFormat('en-EG').format(n);
 const number=n=>Number.isFinite(n)&&n>=0?n:0;
 const sum=rows=>rows.reduce((n,r)=>n+number(r.count),0);
 const dateLabel=day=>new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(day+'T00:00:00Z'));
-const colors=['#339fcb','#30a68f','#bb6f9d','#a87bda','#7a92a5'];
+const colors=['#0d87bd','#30a68f','#bb6f9d','#a87bda','#7a92a5'];
 const labels=(rows,dates=false)=>'<ul class="dash-legend">'+rows.map((r,i)=>'<li><i class="dash-color-'+(dates?0:i%colors.length)+'" aria-hidden="true"></i><span>'+esc(dates?dateLabel(r.label):r.label)+'</span><strong>'+fmt(number(r.count))+'</strong></li>').join('')+'</ul>';
 const block=(id,title,sub,body)=>'<section class="dash-card" aria-labelledby="dash-'+id+'"><h2 id="dash-'+id+'">'+title+'</h2><p class="dash-caption">'+sub+'</p>'+body+'</section>';
 const empty=s=>'<p class="dash-empty">'+esc(s)+'</p>';

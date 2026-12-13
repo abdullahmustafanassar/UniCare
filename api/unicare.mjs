@@ -7,7 +7,7 @@ import {hostedDatabase} from '../worker/turso.mjs';
 import {contactHandler, contactReady} from '../worker/contact-email.mjs';
 import {installVolumeOnAdminRead,qualifiesVolumeAdminRead,volumeRelease} from '../worker/crm-volume-live.mjs';
 
-const types = {html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',jpg:'image/jpeg',webp:'image/webp',png:'image/png',ico:'image/vnd.microsoft.icon',svg:'image/svg+xml'};
+const types = {html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',jpg:'image/jpeg',webp:'image/webp',png:'image/png',ico:'image/vnd.microsoft.icon',svg:'image/svg+xml',woff:'font/woff',woff2:'font/woff2',txt:'text/plain; charset=utf-8'};
 const root = process.cwd();
 const ASSETS = {};
 for (const f of readdirSync(join(root, 'public'), {recursive:true})) {

@@ -51,7 +51,7 @@ const liveOrigin='https://www.unicareegy.com';
 const rendered=(path,production=true,host=liveOrigin)=>worker.fetch(new Request(host+path),{...env,PRODUCTION:production});
 const articlePaths=reviewedArticles.map((_,i)=>'/article/A'+String(i+1).padStart(2,'0'));
 const sitemapPaths=async (response)=>([...(await response.text()).matchAll(/<loc>([^<]+)<\/loc>/g)]).map(m=>m[1]);
-const expectedPaths=['/','/about','/blog',...articlePaths];
+const expectedPaths=['/','/about','/blog','/ar/','/ar/about',...articlePaths];
 const map=await rendered('/sitemap.xml');
 assert.match(map.headers.get('content-type'),/^application\/xml/);
 assert.deepEqual(await sitemapPaths(map),expectedPaths.map(path=>liveOrigin+path));
@@ -75,6 +75,35 @@ for(const path of [...expectedPaths,'/cms','/profile','/health','/login','/regis
  assert.ok(html.includes('name="robots" content="'+(indexable?'index,follow':'noindex,nofollow')+'"'),path);
  if(indexable)assert.ok(html.includes('rel="canonical" href="'+liveOrigin+path+'"'),path);
 }
+const arHome=await rendered('/ar/');
+assert.equal(arHome.headers.get('content-language'),'ar');
+const arHtml=await arHome.text();
+assert.match(arHtml,/<html lang="ar" dir="rtl"/);
+assert.match(arHtml,/<h1>الرعاية الصحية في مكان واحد<\/h1>/);
+assert.match(arHtml,/href="\/" hreflang="en"/);
+assert.match(arHtml,/\/flags\/us\.svg/);
+assert.match(arHtml,/href="\/ar\/directory">احجز موعدًا<\/a>/);
+const enHtml=await (await rendered('/')).text();
+assert.match(enHtml,/<html lang="en"/);
+assert.match(enHtml,/href="\/ar\/" hreflang="ar"/);
+assert.match(enHtml,/\/flags\/eg\.svg/);
+for(const [path,location] of [['/ar','/ar/'],['/ar/about/','/ar/about'],['/ar/article/A01','/article/A01'],['/ar/cms','/cms']]){
+ const redirect=await rendered(path);
+ assert.equal(redirect.status,308);
+ assert.equal(redirect.headers.get('location'),location);
+}
+for(const path of ['/ar/blog','/ar/directory?q=river','/ar/hospitals','/ar/clinics','/ar/insurance','/ar/contact','/ar/login','/ar/register','/ar/profile','/ar/bookings','/ar/health','/ar/reset-password','/ar/facility/UC01','/ar/doctor/DR1']){
+ const response=await rendered(path);
+ assert.equal(response.status,200,path);
+ assert.equal(response.headers.get('x-robots-tag'),'noindex, nofollow',path);
+ assert.equal(response.headers.get('content-language'),'ar',path);
+}
+const arBlog=await (await rendered('/ar/blog')).text();
+assert.match(arBlog,/المقالات المنشورة متاحة حاليًا باللغة الإنجليزية/);
+assert.match(arBlog,/href="\/article\/A01"/);
+assert.match(await (await rendered('/article/A01')).text(),/href="\/ar\/blog" hreflang="ar"/);
+assert.equal((await rendered('/ar/api/cms')).status,404);
+assert.equal((await rendered('/ar/facility/qa-live-hospital-001')).status,404);
 const blogHtml=await (await rendered('/blog')).text();
 for(const path of articlePaths)assert.ok(blogHtml.includes('href="'+path+'"'));
 assert.equal((await rendered('/article/does-not-exist')).status,404);

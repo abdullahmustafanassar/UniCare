@@ -1,0 +1,8 @@
+.uc-language-switch{display:inline-grid;place-items:center;width:44px;height:44px;flex:0 0 44px;border:0;background:none;padding:0;border-radius:8px}
+.uc-language-switch img{display:block;width:28px;height:21px;border-radius:2px;object-fit:cover}
+.uc-language-switch:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.uc-english-content{margin-inline-end:.65rem}
+[dir="rtl"] input[type="email"],[dir="rtl"] input[type="password"],[dir="rtl"] input[autocomplete="username"],[dir="rtl"] input[inputmode="numeric"],[dir="rtl"] code{direction:ltr;text-align:left}
+[dir="rtl"] .uc-contact-verification{direction:ltr}
+[dir="rtl"] .article-grid [lang="en"]{text-align:left}
+@media(max-width:420px){.uc-language-switch{width:38px;height:40px;flex-basis:38px}.uc-language-switch img{width:26px;height:19px}}

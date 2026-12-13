@@ -87,7 +87,7 @@ assert.equal(banner.readUInt32BE(16),1200);
 assert.equal(banner.readUInt32BE(20),444);
 assert.ok(banner.byteLength<120_000);
 for(const tmpl of [contactEmailTemplate(safe),customerConfirmationTemplate()]){
- assert.match(tmpl.html,/alt="UniCare — Find Care in One Place" src="https:\/\/www\.unicareegy\.com\/unicare-email-header\.png"/);
+ assert.match(tmpl.html,/alt="UniCare — Find Care in One Place" src="https:\/\/www\.unicareegy\.com\/unicare-email-header\.png\?v=blue-2fbfff"/);
  assert.match(tmpl.html,/<h1[^>]*>[^<]+<\/h1>/);
  assert.doesNotMatch(tmpl.html,/unicare-email-banner-art\.png/);
  assert.match(tmpl.html,/unicare-email-social\.png/);
