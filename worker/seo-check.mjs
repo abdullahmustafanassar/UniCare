@@ -17,7 +17,7 @@ for(const [path,title] of [['/','Find care'],['/hospitals','Hospitals'],['/clini
  assert.ok(h.includes(title),path);
  assert.ok(h.includes('rel="canonical" href="'+origin+path.split('?')[0]+'"'),path);
  assert.ok(h.includes('rel="icon"'));
- assert.ok(h.includes('href="/bookings"')&&h.includes('About UniCare')&&h.includes('UniCare. All rights reserved.'));
+ assert.ok(h.includes('href="/bookings"')&&h.includes('href="/directory">Book appointment')&&h.includes('UniCare. All rights reserved.'));
  assert.ok(!h.includes('%%TITLE%%'));
  assert.ok(!h.includes('href="#"'));
 }
@@ -40,7 +40,10 @@ assert.match(footer,/ aria-label="Find care shortcuts"/);
 assert.match(footer,/ aria-label="Patient shortcuts"/);
 assert.match(footer,/ class="footer-contact"/);
 assert.doesNotMatch(footer,/footer-description|footer-column-body/);
-assert.match(footer,/<img src="\/logo-on-navy.png"/);
+assert.match(footer,/<img src="\/logo-on-navy\.png" width="204" height="44" alt="UniCare"/);
+assert.doesNotMatch(footer,/<h2>About UniCare<\/h2>/);
+assert.match(footer,/<h2>Find care<\/h2><a href="\/directory">Book appointment<\/a>/);
+assert.equal((await go('/directory')).status,200);
 assert.match(footer,/id="footer-social"/);
 assert.equal((await (await go('/api/catalog')).json()).articles.length,reviewedArticles.length);
 console.log('SEO/footer checks passed: clean direct routes, canonical metadata, icons, privacy, footer links, and CMS social controls.');
