@@ -3,7 +3,7 @@
   const colorKey='unicare-theme';
   const get=k=>{try{return localStorage.getItem(k)}catch{return null}};
   const save=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
-  root.dataset.theme=get(colorKey)==='light'?'light':'dark';
+  root.dataset.theme=get(colorKey)==='dark'?'dark':'light';
   const glyph=(body)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+body+'</svg>';
   const sun=glyph('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/>');
   const moon=glyph('<path d="M20.8 14.05A9 9 0 0 1 9.94 3.19 9 9 0 1 0 20.8 14.05Z"/>');
