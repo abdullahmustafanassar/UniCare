@@ -43,7 +43,18 @@ const expectedPaths=['/','/about','/blog',...articlePaths];
 const map=await rendered('/sitemap.xml');
 assert.match(map.headers.get('content-type'),/^application\/xml/);
 assert.deepEqual(await sitemapPaths(map),expectedPaths.map(path=>liveOrigin+path));
-assert.ok((await (await rendered('/robots.txt')).text()).includes('Sitemap: '+liveOrigin+'/sitemap.xml'));
+const publicRobots=await (await rendered('/robots.txt')).text();
+assert.ok(publicRobots.includes('Sitemap: '+liveOrigin+'/sitemap.xml'));
+assert.match(publicRobots,/Disallow: \/api\//);
+for(const [path,copy] of [['/','Everything in one place'],['/about','How UniCare helps'],['/blog','server-links'],['/article/A01','article-reading']]){
+ const page=await (await rendered(path)).text();
+ assert.match(page,/<main id="content" tabindex="-1" data-public-fallback>/);
+ assert.ok(page.includes(copy),path);
+}
+for(const path of ['/login','/cms','/profile','/health','/bookings']){
+ const page=await (await rendered(path)).text();
+ assert.ok(!page.includes('data-public-fallback'),path);
+}
 for(const path of [...expectedPaths,'/cms','/profile','/health','/login','/register','/bookings','/contact','/insurance','/insurance?id=synthetic','/hospitals','/clinics','/directory','/directory?q=river','/facility/UC01','/doctor/DR1','/?q=demo','/article/A01/','/article/A01?x=1','/index.html']){
  const response=await rendered(path),indexable=expectedPaths.includes(path);
  assert.equal(response.status,200,path);

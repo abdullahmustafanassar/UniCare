@@ -266,11 +266,11 @@ async function cms(){
  return '<div class="cms-shell"><header class="cms-top"><img class="cms-logo" src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong><button type="button" class="theme-switch" data-theme-toggle aria-label="Switch color theme" hidden></button>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work"><h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2>'+(special?(cmsKind==='claim'?await reservationsPanel():cmsKind==='calendar'?await calendarPanel(db.doctors):organizationSetup()):'<div class="cms-columns"><section class="panel"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[cmsKind]?button('New record','cms-new','','ghost'):'')+'</div><div class="cms-scroll">'+records+(rows.length?'':msg('No records in this section.'))+'</div></section><section class="panel cms-editor">'+editor(cmsKind,cmsEditor)+'</section></div>')+'</div></div>';
 
 }
-async function render(){
+async function render(keepPublicFallback=false){
  const [r,id]=route(),t=++token;navRender(r);
  const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,register,profile,health,bookings:bookingsPage,cms};
  try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='home')animateInsights();if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
- catch(e){if(t===token)main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));}
+ catch(e){if(t===token&&!keepPublicFallback)main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));}
 }
 function navigate(r){if(modal.open)modal.close();const to=pagePath(r);if(location.pathname+location.search===to)render();else location.assign(to);}
 function quoteResult(q,d){d.innerHTML=quoteMarkup(q);}
@@ -354,4 +354,16 @@ document.addEventListener('click',async e=>{
  }catch(e){notify(e.message);}
 });
 addEventListener('hashchange',()=>{if(modal.open)modal.close();render().then(()=>{window.scrollTo(0,0);main.focus({preventScroll:true});});});
-(async()=>{try{await Promise.all([reload(),api('session').then(x=>{user=x.user})]);await render()}catch(e){main.innerHTML=mast('UniCare','Demo temporarily unavailable',e.message)+section('<p>Reload the page to retry the database connection.</p>');}})();
+(async()=>{
+ // Public reading pages retain their server-rendered content when data or
+ // session requests are unavailable. Private routes keep their existing gates.
+ const publicFallback=main.hasAttribute('data-public-fallback')&&['','#content'].includes(location.hash);
+ const refreshSession=api('session').then(x=>{user=x.user});
+ if(publicFallback){
+  try{await Promise.all([reload(),refreshSession.catch(()=>{})]);}
+  catch{navRender(route()[0]);return;}
+  return render(true);
+ }
+ try{await Promise.all([reload(),refreshSession]);await render()}
+ catch(e){main.innerHTML=mast('UniCare','Demo temporarily unavailable',e.message)+section('<p>Reload the page to retry the database connection.</p>');}
+})();

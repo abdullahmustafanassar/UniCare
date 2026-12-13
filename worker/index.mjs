@@ -341,7 +341,18 @@ async function sitePage(u,env){
    }
   }catch(e){console.error('Public page metadata lookup failed',e.message);}
  }
- if(!content&&status===200&&['/','/directory','/hospitals','/clinics','/blog'].includes(path)){
+ if(!content&&status===200&&path==='/'){
+   content='<section class="shell section"><div class="head-row"><div><p class="eyebrow">Care navigation for Egypt</p><h2>Everything in one place</h2></div></div><div class="grid">'+[
+    ['/hospitals','Explore hospitals','Browse the sample directory by location and department, then open a facility to see its specialties and doctors.'],
+    ['/clinics','Browse clinics','Look up outpatient services and compare locations before you request an appointment.'],
+    ['/insurance','Understand coverage','Learn the difference between a booking and insurance approval, and how provider networks affect what you pay.'],
+    ['/blog','Read patient education guides','Find sourced guidance on preparing for appointments, understanding health records and navigating care in Egypt.']
+   ].map(([url,label,copy])=>'<article class="panel"><h3><a href="'+url+'">'+label+'</a></h3><p>'+copy+'</p></article>').join('')+'</div></section>';
+ }
+ if(!content&&status===200&&path==='/about'){
+   content='<section class="shell section"><div class="two"><article class="panel"><h2>How UniCare helps</h2><p>Browse sample hospitals and clinics, review doctor availability, and see how a sample plan could affect costs before booking.</p><p><a href="/directory">Explore the sample provider directory</a></p></article><article class="panel"><h2>Learn before you book</h2><p>UniCare’s patient education guides cover appointment preparation, health records and insurance. Sample providers and reservations are not referrals to real services.</p><p><a href="/blog">Read the patient education guides</a></p></article></div></section>';
+ }
+ if(!content&&status===200&&['/directory','/hospitals','/clinics','/blog'].includes(path)){
    let blogEntries=[];
    if(path==='/blog')try{const vetted=await approvedArticles(db);blogEntries=vetted.map(a=>['/article/'+a.id,a.title]);blogReady=true;}catch{}
    const entries=path==='/blog'?blogEntries:path==='/hospitals'||path==='/clinics'||path==='/directory'?initialProviders.filter(p=>path==='/directory'||p.type===(path==='/hospitals'?'Hospital':'Clinic')).slice(0,8).map(p=>['/facility/'+p.id,p.name]):[['/hospitals','Hospitals'],['/clinics','Clinics'],['/insurance','Medical Insurance'],['/blog','Medical Blog']];
@@ -350,6 +361,7 @@ async function sitePage(u,env){
  const values={TITLE:escapeHTML(heading+' | UniCare Egypt'),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:footerSocial(social),YEAR:new Date().getUTCFullYear()};
  const indexable=production && raw===path && !u.search && status===200 &&
    (reviewedArticle || (publicPages.includes(raw) && (raw!=='/blog' || blogReady)));
+ values.PUBLIC_FALLBACK=status===200&&content&&(publicPages.includes(path)||found?.[1]==='article')?' data-public-fallback':'';
  values.ROBOTS=indexable?"index,follow":"noindex,nofollow";
  const html=new TextDecoder().decode(from64(assets['/index.html'][1])).replace(/%%([A-Z_]+)%%/g,(_,k)=>values[k]??'');
  const headers={...HTML_HEADERS,"x-robots-tag":indexable?"index, follow":"noindex, nofollow"};
