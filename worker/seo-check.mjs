@@ -33,6 +33,15 @@ assert.equal((await change('LinkedIn','https://www.linkedin.com/company/test-fix
 const home=await (await go('/')).text();
 assert.match(home,/linkedin\.com\/company\/test-fixture-only/);
 assert.match(home,/rel="noopener noreferrer"/);
+const footer=home.match(/<footer\b[\s\S]+?<\/footer>/)?.[0];
+assert.ok(footer);
+for(const column of ['about','care','patients','connect']){
+ assert.match(footer,new RegExp('aria-labelledby="footer-'+column+'"'));
+ assert.match(footer,new RegExp('<h2 id="footer-'+column+'">[^<]+</h2>\\s*<p class="footer-description">[^<]+</p>'));
+}
+assert.equal((footer.match(/class="footer-description"/g)??[]).length,4);
+assert.match(footer,/<img src="\/logo-on-navy.png"/);
+assert.match(footer,/id="footer-social"/);
 assert.equal((await (await go('/api/catalog')).json()).articles.length,reviewedArticles.length);
 console.log('SEO/footer checks passed: clean direct routes, canonical metadata, icons, privacy, footer links, and CMS social controls.');
 const liveOrigin='https://www.unicareegy.com';

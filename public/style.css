@@ -9,18 +9,26 @@
 @media(max-width:370px){.feature-tiles{grid-template-columns:1fr}.home-search{display:grid}.gallery{grid-template-columns:1fr}}
 
 .site-footer{background:#102b46;color:#c3dcef;border-top:4px solid #a9dcfa;padding:45px 0 0;margin-top:48px}
-.footer-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:28px;padding-bottom:35px}
-.site-footer h2,.site-footer h3{font-size:1rem;line-height:1.25;margin:0 0 10px;color:white}
-.footer-brand h2{margin-top:16px}.footer-brand p{max-width:320px;margin:0;font-size:.94rem}
-.site-footer .footer-nav{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
-.site-footer .footer-nav h2{margin-bottom:5px}.site-footer a{color:#d0e8f9;text-decoration:none;font-size:.94rem;line-height:1.45}
+.footer-grid{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));column-gap:clamp(16px,2.7vw,35px);row-gap:12px;align-items:start;padding-bottom:35px}
+.footer-column{min-width:0;display:grid;grid-template-rows:auto auto 1fr;align-content:start;gap:12px}
+@supports(grid-template-rows:subgrid){.footer-column{grid-row:span 3;grid-template-rows:subgrid}}
+.site-footer .footer-column h2,.site-footer .footer-column h3{font-size:1rem;line-height:1.25;margin:0;color:white}
+.site-footer .footer-description{max-width:33ch;margin:0;font-size:.9rem;line-height:1.55;color:#bfd8eb}
+.site-footer .footer-nav{display:grid;justify-items:start;align-content:start;gap:6px}
+.site-footer a{color:#d0e8f9;text-decoration:none;font-size:.94rem;line-height:1.45}
+.site-footer .footer-logo{display:inline-flex;max-width:100%}
+.site-footer .footer-logo img{display:block;width:150px;max-width:100%;height:auto}
 .site-footer a:hover{color:white;text-decoration:underline;text-underline-offset:3px}
-.footer-contact h3{margin-top:16px}.footer-contact #footer-social p{font-size:.87rem;margin:0;color:#bfd8eb}
+.site-footer .footer-contact h3{margin:15px 0 8px;font-size:.9rem}.footer-contact #footer-social p{font-size:.87rem;margin:0;color:#bfd8eb}
 .footer-social-links{display:flex;flex-wrap:wrap;gap:6px}.footer-social-links a{border:1px solid #52748e;padding:4px 9px;border-radius:6px}
 .footer-bottom{border-top:1px solid #375872;display:flex;justify-content:space-between;gap:10px;font-size:.85rem;padding:15px 0 18px}
 .server-links{columns:2;list-style:none;padding:0}.server-links li{margin:0 0 8px;break-inside:avoid}
-@media(max-width:930px){.footer-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 20px}}
-@media(max-width:470px){.site-footer{padding-top:28px}.footer-grid{gap:22px 14px}.footer-brand{grid-column:1/-1}.footer-bottom{display:grid}.server-links{columns:1}}
+@media(max-width:900px){.footer-grid{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:clamp(15px,4vw,28px)}.footer-column-body{padding-bottom:8px}}
+@media(max-width:470px){.site-footer{padding-top:28px}.footer-bottom{display:grid}.server-links{columns:1}}
+@media(max-width:360px){.footer-grid{grid-template-columns:minmax(0,1fr)}}
+.uc-pathways .panel{display:flex;flex-direction:column;align-items:flex-start}
+.uc-pathways .panel .secondary{margin-top:auto}
+.uc-section-intro{color:var(--copy);max-width:66ch;margin:.35rem 0 0}
 
 /* UniCare health-library editorial cards and article illustrations. */
 .blog-card{display:flex;flex-direction:column}.blog-card .inner{display:flex;flex:1;flex-direction:column;align-items:flex-start;padding:18px}.blog-card .eyebrow{margin:0 0 7px}.blog-card h3{font-size:1.22rem;line-height:1.25;margin:0}.blog-card h3 a{color:var(--ink);text-decoration:none}.blog-card h3 a:hover{text-decoration:underline}.blog-card p:not(.eyebrow){color:var(--copy);margin:10px 0 15px}.blog-card .secondary{margin-top:auto}.blog-cover-link{display:block;text-decoration:none}.blog-card .blog-cover-link img{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;background:var(--pale)}.article-reading{max-width:840px;margin-inline:auto;padding:clamp(15px,4vw,38px);line-height:1.73}.article-reading>p{max-width:72ch}.article-figure{margin:0 0 18px}.article-figure img{display:block;width:100%;height:auto;aspect-ratio:16/9;border-radius:12px;background:var(--pale)}.article-figure figcaption,.article-date{margin:7px 0 14px;color:var(--copy);font-size:.88rem}.article-source{border-top:1px solid var(--line);padding-top:14px;margin:20px 0 16px}
