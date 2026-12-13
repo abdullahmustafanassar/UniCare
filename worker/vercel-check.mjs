@@ -11,7 +11,7 @@ assert.equal(normalizeVercelURL('https://demo.example/api/unicare?__uc_path=%2F.
 delete process.env.TURSO_DATABASE_URL;delete process.env.TURSO_AUTH_TOKEN;
 const rq=(p,method='GET',body,headers={})=>new Request('https://demo.example'+p,{method,headers,...(body===undefined?{}:{body})});
 const html=await handle(rq('/api/unicare?__uc_path=/'));
-assert.equal(html.status,200);assert.match(await html.text(),/<title>Find care/);
+assert.equal(html.status,200);assert.match(await html.text(),/<title>UniCare<\/title>/);
 assert.equal((await handle(rq('/api/unicare?__uc_path=/app.mjs'))).status,200);
 const catalog=await handle(rq('/api/unicare?__uc_path=/api/catalog'));
 const fallback=await catalog.json();assert.equal(fallback.databaseConfigured,false);assert.equal(fallback.articles.length,articles.length);assert.equal(fallback.facilities.length,10);

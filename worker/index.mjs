@@ -321,7 +321,7 @@ function permittedActions(a,r,p){
 
 const rowJSON=x=>({...JSON.parse(x.data),coverageStatus:JSON.parse(x.data).status,id:x.id,status:x.state});
 const PAGE_META={
- '/':['Find care. Know your coverage.','Explore hospital and clinic listings, appointment booking, medical insurance and personal health records in the private UniCare Egypt demo.'],
+ '/':['UniCare','Explore hospital and clinic listings, appointment booking, medical insurance and personal health records in the private UniCare Egypt demo.'],
  '/about':['About UniCare','Learn how UniCare brings provider search, insurance navigation, appointment booking and personal health records together in Egypt.'],
  '/contact':['Contact Us','Contact the UniCare team or try the sample enquiry workflow. Please do not send private or medical information.'],
  '/directory':['Provider Directory','Search the UniCare demo directory by facility, doctor, governorate or specialty. All entries are fictional.'],
@@ -445,7 +445,7 @@ async function sitePage(u,env){
    const [current,socialRows]=await Promise.all([query,list(db,'social')]);social=socialRows;
    if(found&&!current?.active){heading='Page not found';description='This UniCare page or listing is unavailable.';status=404}
    else if(current?.active){
-    heading=current.title||current.name||current.display||heading;
+    if(path!=='/')heading=current.title||current.name||current.display||heading;
     description=current.summary||current.description||current.bio||current.body||description;
     if(found?.[1]==='article'){content=staticArticle(current);reviewedArticle=matchesEditorialReview(current);}
    }
@@ -484,7 +484,7 @@ async function sitePage(u,env){
    else if(['/directory','/hospitals','/clinics'].includes(path))content=content.replace(/href="\/facility\//g,'href="/ar/facility/').replace(/<ul class="server-links">/,'<ul class="server-links" lang="en" dir="ltr">');
   }
  }
- const values={TITLE:escapeHTML(heading+(arabic?' | يوني كير مصر':' | UniCare Egypt')),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:footerSocial(social),YEAR:new Date().getUTCFullYear()};
+ const values={TITLE:escapeHTML(path==='/'&&!arabic?heading:heading+(arabic?' | يوني كير مصر':' | UniCare Egypt')),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:footerSocial(social),YEAR:new Date().getUTCFullYear()};
  const indexable=production && raw===ucareLocaleHref(path,arabic?'ar':'en') && !u.search && status===200 &&
    (arabic?ucArabicIndexedPaths.includes(path):(reviewedArticle || (publicPages.includes(raw) && (raw!=='/blog' || blogReady))));
  values.LANGUAGE_SWITCH=ucLanguageSwitch(path,arabic);
