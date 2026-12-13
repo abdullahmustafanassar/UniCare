@@ -40,7 +40,7 @@ assert.match(footer,/ aria-label="Find care shortcuts"/);
 assert.match(footer,/ aria-label="Patient shortcuts"/);
 assert.match(footer,/ class="footer-contact"/);
 assert.doesNotMatch(footer,/footer-description|footer-column-body/);
-assert.match(footer,/<img src="\/logo-on-navy\.png" width="232" height="50" alt="UniCare"/);
+assert.match(footer,/<img src="\/logo-on-navy\.png" width="216" height="47" alt="UniCare"/);
 assert.doesNotMatch(footer,/<h2>About UniCare<\/h2>/);
 assert.match(footer,/<h2>Find care<\/h2><a href="\/directory">Book appointment<\/a>/);
 assert.equal((await go('/directory')).status,200);

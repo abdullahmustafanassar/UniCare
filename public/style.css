@@ -48,8 +48,7 @@
 .footer-bottom{border-top:1px solid #375872;text-align:center;font-size:.85rem;padding:15px 0 18px}
 .server-links{columns:2;list-style:none;padding:0}.server-links li{margin:0 0 8px;break-inside:avoid}
 @media(max-width:930px){.footer-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 20px}}
-/* The first footer-copy and quick-link lines share one baseline while side by side. */
-@media(min-width:471px){.footer-grid{--footer-brand-row:60px}.footer-brand>a{min-block-size:var(--footer-brand-row);margin-block-end:0}.site-footer .footer-find h2{min-block-size:calc(var(--footer-brand-row) - 6px);margin-block-end:0}.site-footer .footer-find h2+a{line-height:1.55;padding-block:0 8px}}
+@media(min-width:471px){.footer-brand>a{min-block-size:47px}.site-footer .footer-grid>nav.footer-nav:nth-child(2) h2{margin-block-end:34px}.site-footer .footer-grid>nav.footer-nav:nth-child(2) h2+a{line-height:1.55;padding-block:0 8px}}
 @media(max-width:470px){.site-footer{padding-top:28px}.footer-grid{gap:22px 14px}.footer-brand{grid-column:1/-1}.server-links{columns:1}}
 .uc-pathways .panel{display:flex;flex-direction:column;align-items:flex-start}
 .uc-pathways .panel .secondary{margin-top:auto}
