@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {articles} from '../public/blog-seed.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {handle, normalizeVercelURL, migrate, rotateDemoAdmin} from '../api/unicare.mjs';
 import {sqliteAdapter} from './turso.mjs';
@@ -13,7 +14,7 @@ const html=await handle(rq('/api/unicare?__uc_path=/'));
 assert.equal(html.status,200);assert.match(await html.text(),/<title>Find care/);
 assert.equal((await handle(rq('/api/unicare?__uc_path=/app.mjs'))).status,200);
 const catalog=await handle(rq('/api/unicare?__uc_path=/api/catalog'));
-const fallback=await catalog.json();assert.equal(fallback.databaseConfigured,false);assert.equal(fallback.articles.length,50);assert.equal(fallback.facilities.length,10);
+const fallback=await catalog.json();assert.equal(fallback.databaseConfigured,false);assert.equal(fallback.articles.length,articles.length);assert.equal(fallback.facilities.length,10);
 assert.equal((await handle(rq('/api/unicare?__uc_path=/api/login','POST','{}',{'content-type':'application/json'}))).status,503);
 assert.equal((await handle(rq('/api/unicare?__uc_path=/api/article&id=A01'))).status,200);
 const connection=new DatabaseSync(':memory:');
@@ -28,7 +29,7 @@ const login=await worker.fetch(rq('/api/login','POST',JSON.stringify({username:'
 assert.equal(login.status,200);
 const cookie=login.headers.get('set-cookie').split(';')[0];
 const cms=await worker.fetch(rq('/api/cms?kind=article','GET',undefined,{cookie}),env);
-assert.equal((await cms.json()).rows.length,50);
+assert.equal((await cms.json()).rows.length,articles.length);
 const newAdminPassword='fixture-rotated-admin-password';
 const patientBefore=await DB.prepare("SELECT salt,secret FROM accounts WHERE id='demo-patient'").first();
 const signIn=password=>worker.fetch(rq('/api/login','POST',JSON.stringify({username:'demo-admin',password}),{'content-type':'application/json','origin':'https://demo.example'}),env);

@@ -499,5 +499,29 @@ export const articles = [
     "image": "/blog-images/A50.svg",
     "imageAlt": "Editorial illustration showing a vaccine vial, an appointment calendar and a medical records folder.",
     "reviewedAt": "2026-12-09"
+  },
+  {
+    "title": "Ask about accessibility before you book a clinic visit",
+    "category": "Appointments",
+    "summary": "Check the exact entrance, room and communication support before you travel.",
+    "body": "Call the clinic’s booking desk before you confirm the visit. Give the branch and department, then describe what would make the appointment work for you. For example: “I need a step-free route from the entrance to the exam room. Which entrance should I use, and is there a lift on that route?” A step-free front door does not tell you whether the exam room or toilet is accessible.\n\nIf communication support matters, ask whether the clinic can provide an interpreter, send instructions in an accessible format, or allow a support person to join. You can also ask whether the exam room has suitable equipment and who to contact if arrangements change. Confirm what is available at the actual time of your appointment rather than assuming every branch offers the same support.\n\nKeep the confirmed entrance, contact and arrangements with your booking details. The WHO standard explains why accessible communication and involving patients in decisions matter; it does not certify any individual facility.",
+    "source": "https://www.who.int/publications/i/item/9789240126664",
+    "image": "/blog-photos/A51.webp",
+    "imageAlt": "An empty wheelchair beside glass doors in a building corridor.",
+    "imageSource": "https://www.pexels.com/photo/wheelchair-near-glass-doors-inside-a-building-11781911/",
+    "reviewedAt": "2026-12-13",
+    "publishedAt": "2026-12-13"
+  },
+  {
+    "title": "Share only the health-record pages your care team needs",
+    "category": "Appointments",
+    "summary": "Confirm which report is needed, who should receive it and how to send it securely.",
+    "body": "Before sharing a record, ask which report and date range the recipient needs. A request for a recent test result might not require your entire history. If the care team asks for a report, send all the pages of that report, including relevant notes or addenda. Don’t cut off units, reference ranges or the date, and keep your original copy unchanged.\n\nConfirm the recipient through the clinic’s official contact details and use the secure channel it recommends, such as its patient portal if available. If a link arrived unexpectedly, check it with the clinic before uploading. Avoid sending records through a general enquiry form or a group chat.\n\nKeep a short note of what you sent and when, and ask how receipt is confirmed if your appointment depends on it. The linked US health IT guide is useful for general privacy habits; it does not describe Egyptian access rights or guarantee that a local clinic offers a portal.",
+    "source": "https://healthit.gov/get-it-check-it-use-it/use-it/",
+    "image": "/blog-photos/A52.webp",
+    "imageAlt": "A person holds papers at a desk beside a laptop and a pen.",
+    "imageSource": "https://www.pexels.com/photo/close-up-shot-of-a-person-holding-a-papers-7972282/",
+    "reviewedAt": "2026-12-13",
+    "publishedAt": "2026-12-13"
   }
 ];

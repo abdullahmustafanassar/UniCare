@@ -23,4 +23,4 @@ await Promise.all(catalog.articles.map(async (item,i)=>{
 }));
 assert.equal(hashes.size,articles.length);
 assert.equal(sources.size,articles.length);
-console.log('Verified 50 distinct photographic WebP covers, matching preview APIs and rendered credits, and unchanged copy and references.');
+console.log('Verified distinct photographic WebP covers, matching preview APIs and rendered credits, and unchanged copy and references.');

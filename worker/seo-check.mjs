@@ -9,7 +9,7 @@ const stmt=(s,args=[])=>({bind:(...v)=>stmt(s,v),async all(){return {results:db.
 const testPassword='fixture-twenty-characters';
 const env={UNICARE_ADMIN_PASSWORD:testPassword,UNICARE_TEST_PASSWORD:'fixture-other-password-2026',DB:{prepare:stmt,async batch(b){return Promise.all(b.map(x=>x.run()))}}};
 const go=(path,options)=>worker.fetch(new Request(origin+path,options),env);
-assert.equal((await (await go('/api/catalog')).json()).articles.length,50);
+assert.equal((await (await go('/api/catalog')).json()).articles.length,reviewedArticles.length);
 for(const [path,title] of [['/','Find care'],['/hospitals','Hospitals'],['/clinics','Clinics'],['/insurance','Medical Insurance'],['/directory?q=river','Provider Directory'],['/article/A01','UniCare Egypt'],['/doctor/DR1','Dr. Mara Sample'],['/facility/UC01','Riverlight Clinic']]){
  const r=await go(path),h=await r.text();
  assert.equal(r.status,200,path);
@@ -33,7 +33,7 @@ assert.equal((await change('LinkedIn','https://www.linkedin.com/company/test-fix
 const home=await (await go('/')).text();
 assert.match(home,/linkedin\.com\/company\/test-fixture-only/);
 assert.match(home,/rel="noopener noreferrer"/);
-assert.equal((await (await go('/api/catalog')).json()).articles.length,50);
+assert.equal((await (await go('/api/catalog')).json()).articles.length,reviewedArticles.length);
 console.log('SEO/footer checks passed: clean direct routes, canonical metadata, icons, privacy, footer links, and CMS social controls.');
 const liveOrigin='https://www.unicareegy.com';
 const rendered=(path,production=true,host=liveOrigin)=>worker.fetch(new Request(host+path),{...env,PRODUCTION:production});

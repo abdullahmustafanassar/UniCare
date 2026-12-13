@@ -123,8 +123,15 @@ async function privateDetail(db,target,admin){
  documents:docs.results.map(d=>admin?{name:d.name,template:d.template,created:d.created}:d)};
 }
 
+// Append reviewed stock records without overwriting a CMS record, including hidden ones.
+export async function insertNewEditorial(db){
+ const additions=articles.slice(50).map((a,i)=>db.prepare(
+  "INSERT INTO records(kind,id,data) VALUES ('article',?,?) ON CONFLICT(kind,id) DO NOTHING"
+ ).bind(idForArticle(i+50),JSON.stringify({...a,active:true})));
+ for(let i=0;i<additions.length;i+=25)await db.batch(additions.slice(i,i+25));
+}
 async function seed(db,env){
- if(await entry(db,'internal','seed-v2')){await refreshEditorial(db);return;}
+ if(await entry(db,'internal','seed-v2')){await refreshEditorial(db);await insertNewEditorial(db);return;}
  const {a,docs,insurers,pages}=catalogSeed();
  const keys=[...a,...docs,...insurers,...articles.map((x,i)=>({id:'A'+String(i+1).padStart(2,'0'),kind:'article',data:{...x,active:true}})),...pages.map(([id,title,body])=>({id,kind:'page',data:{title,body,active:true}}))];
  for(let i=0;i<keys.length;i+=35)await db.batch(keys.slice(i,i+35).map(x=>db.prepare('INSERT OR IGNORE INTO records VALUES (?,?,?)').bind(x.kind,x.id,JSON.stringify(x.data))));
@@ -256,7 +263,7 @@ function presentArticle(a){
 const photoSource=u=>/^https:\/\/www\.pexels\.com\/photo\/[a-z0-9-]+-\d+\/$/.test(u??'')?u:'';
 const articleFigure=article=>{
  const a=presentArticle(article);
- if(!/^\/(?:blog-images\/A\d{2}\.svg|blog-photos\/A\d{2}\.webp)$/.test(a.image??''))return '';
+ if(!/^\/(?:blog-images\/A\d{2}\.svg|blog-photos\/A\d{2,6}\.webp)$/.test(a.image??''))return '';
  const src=photoSource(a.imageSource);
  return '<figure class="article-figure"><img src="'+escapeHTML(a.image)+'" alt="'+escapeHTML(a.imageAlt??'')+'" width="960" height="540" fetchpriority="high">'+
   (src?'<figcaption>Illustrative stock photo · <a href="'+escapeHTML(src)+'" rel="noopener noreferrer">Pexels</a></figcaption>':'')+'</figure>';
@@ -271,7 +278,7 @@ const publicPages=['/','/about','/blog'];
 // Only the editorial source collection is eligible for discovery. CMS-only
 // drafts/edits do not become indexable by using a public-looking record ID.
 const reviewedArticles=new Map(articles.map((a,i)=>['A'+String(i+1).padStart(2,'0'),a]));
-const reviewedFields=['title','summary','body','source','image','imageAlt'];
+const reviewedFields=['title','summary','body','source','image','imageAlt','imageSource'];
 function matchesEditorialReview(a){
  const approved=reviewedArticles.get(a?.id);
  return !!(a?.active&&approved&&/^https:\/\//.test(approved.source??'')&&reviewedFields.every(k=>approved[k]===a[k]));
@@ -280,7 +287,11 @@ async function approvedArticles(db){
  if(!db) return [...reviewedArticles].map(([id,a])=>({...a,id,active:true})).filter(matchesEditorialReview);
  const ids=[...reviewedArticles.keys()];
  if(!ids.length)return [];
- const rows=(await db.prepare("SELECT id,data FROM records WHERE kind='article' AND id IN ("+ids.map(()=>'?').join(',')+") ORDER BY id").bind(...ids).all()).results;
+ const rows=[];
+ for(let i=0;i<ids.length;i+=80){
+  const group=ids.slice(i,i+80);
+  rows.push(...(await db.prepare("SELECT id,data FROM records WHERE kind='article' AND id IN ("+group.map(()=>'?').join(',')+") ORDER BY id").bind(...group).all()).results);
+ }
  return rows.flatMap(r=>{try{const a={...JSON.parse(r.data),id:r.id};return matchesEditorialReview(a)?[a]:[]}catch{return []}});
 }
 
