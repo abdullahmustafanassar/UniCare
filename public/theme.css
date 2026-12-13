@@ -142,8 +142,6 @@ input::placeholder,textarea::placeholder {color:var(--copy);opacity:.87}
   .header-inner .logo {width:112px;height:auto}
 }
 
-.site-footer .footer-nav a {white-space:normal;overflow-wrap:anywhere}
-
 /* The figures use equal-width, lining numerals and keep an accessible final value. */
 .uc-sr-only {position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;white-space:nowrap;clip-path:inset(50%);}
 .summary-band .shell>div {text-align:center;display:grid;justify-items:center;align-content:start;gap:.48rem;min-width:0}

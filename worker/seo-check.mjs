@@ -35,11 +35,11 @@ assert.match(home,/linkedin\.com\/company\/test-fixture-only/);
 assert.match(home,/rel="noopener noreferrer"/);
 const footer=home.match(/<footer\b[\s\S]+?<\/footer>/)?.[0];
 assert.ok(footer);
-for(const column of ['about','care','patients','connect']){
- assert.match(footer,new RegExp('aria-labelledby="footer-'+column+'"'));
- assert.match(footer,new RegExp('<h2 id="footer-'+column+'">[^<]+</h2>\\s*<p class="footer-description">[^<]+</p>'));
-}
-assert.equal((footer.match(/class="footer-description"/g)??[]).length,4);
+assert.match(footer,/ class="footer-brand"/);
+assert.match(footer,/ aria-label="Find care shortcuts"/);
+assert.match(footer,/ aria-label="Patient shortcuts"/);
+assert.match(footer,/ class="footer-contact"/);
+assert.doesNotMatch(footer,/footer-description|footer-column-body/);
 assert.match(footer,/<img src="\/logo-on-navy.png"/);
 assert.match(footer,/id="footer-social"/);
 assert.equal((await (await go('/api/catalog')).json()).articles.length,reviewedArticles.length);

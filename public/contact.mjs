@@ -32,7 +32,7 @@ export function enquiryMarkup(){
    '<aside class="panel uc-contact-aside" aria-labelledby="enquiry-help"><p class="eyebrow">General correspondence</p><h2 id="enquiry-help">Before you write</h2>'+
    '<p id="enquiry-warning">Do not include health information, medical records, insurance or national ID numbers, or any other sensitive personal details. No files are accepted.</p>'+
    '<p>This form is not monitored for emergencies and cannot provide medical advice. For urgent care, contact your local emergency service or healthcare provider directly.</p>'+
-   '<a href="/privacy">Privacy notice</a></aside></div>';
+   '<p>UniCare uses your name, email address and message to confirm and respond to your enquiry. Cloudflare Turnstile helps protect the form against spam. Read the <a href="https://developers.cloudflare.com/turnstile/reference/turnstile-privacy-addendum/">Cloudflare Turnstile Privacy Addendum</a>.</p></aside></div>';
 }
 
 export function setupEnquiry(form){
