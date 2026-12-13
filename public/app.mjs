@@ -1,6 +1,7 @@
 import {enquiryMarkup,setupEnquiry} from './contact.mjs';
 import {regions,specs} from './engine.mjs';
 import {crmTable,mountCrmTables,resetCrmTables} from './crm-table.mjs';
+import {dashboardMarkup,mountDashboard} from './crm-dashboard.mjs';
 const $=s=>document.getElementById(s), main=$('content'), modal=$('dialog');
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nav=[['home','Home'],['about','About Us'],['hospitals','Hospitals'],['clinics','Clinics'],['insurance','Medical Insurance'],['blog','Medical Blog'],['contact','Contact Us']];
@@ -21,7 +22,7 @@ const panel=(title,body)=>'<article class="panel"><h3>'+esc(title)+'</h3>'+body+
 const img=(src,alt,extra='')=>'<img src="'+esc(src)+'" alt="'+esc(alt)+'" '+extra+'>';
 const money=v=>new Intl.NumberFormat('en-EG',{style:'currency',currency:'EGP',minimumFractionDigits:0,maximumFractionDigits:2}).format(Number(v)||0);
 const dateText=d=>new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));
-let db={facilities:[],doctors:[],insurers:[],pages:[],articles:[]},user=null,search={q:new URLSearchParams(location.search).get('q')?.slice(0,60)??''},blogSearch={},cmsKind='facility',cmsEditor=null,cmsEditorKind=null,archivePending=null,token=0,booking=null;
+let db={facilities:[],doctors:[],insurers:[],pages:[],articles:[]},user=null,search={q:new URLSearchParams(location.search).get('q')?.slice(0,60)??''},blogSearch={},cmsKind='dashboard',cmsEditor=null,cmsEditorKind=null,archivePending=null,token=0,booking=null;
 const route=()=>{const hash=location.hash.slice(1);const raw=((location.pathname==='/'&&hash&&hash!=='content')?hash:location.pathname.replace(/^\//,'')).split('/');return [raw[0]==='index.html'?'home':raw[0]||'home',raw[1]||'']};
 async function api(path,body){const response=await fetch('/api/'+path,body===undefined?{cache:'no-store'}:{method:'POST',body:body instanceof FormData?body:JSON.stringify(body),headers:body instanceof FormData?{}:{'content-type':'application/json'},cache:'no-store'});
  const data=await response.json().catch(()=>({error:'Could not read the server response.'}));if(!response.ok)throw Error(data.error||'Request failed.');return data;}
@@ -262,15 +263,18 @@ function editor(kind,b){
 let cmsRows=[];
 async function cms(){
  if(user?.role!=='admin')return signin('Admin CMS');
+ const nav=cmsNavigation();
+ if(cmsKind==='dashboard'){
+  const data=await api('cms/dashboard').catch(()=>null);
+  return cmsLayout(nav,dashboardMarkup(data,newestArticles(db.articles).slice(0,6),!data));
+ }
  const current=cmsKind,special=['claim','calendar'].includes(current),manager=current==='manager';
  const {rows:items}=special?{rows:[]}:await api('cms?kind='+(manager?'account':current));
  const rows=manager?items.filter(x=>x.role==='facility'):items;
  cmsRows=rows;
  const title=x=>x.name||x.display||x.title||x.topic||x.event||x.id;
  const editable=!!cmsFields[current]||current==='account'||manager;
- const groups=[['Directory',['facility','doctor','insurer']],['Publishing',['page','article','social']],['Administration',['account','contact','audit','claim','calendar','manager']]];
  const labels=Object.fromEntries(cmsKinds);
- const menu=groups.map(([group,kinds])=>'<details open><summary>'+group+'</summary>'+kinds.map(id=>button(labels[id],'cms-kind','data-id="'+id+'" aria-pressed="'+(id===cmsKind)+'"','cms-section')).join('')+'</details>').join('');
  const counts=[['Published facilities',db.facilities.length],['Listed doctors',db.doctors.length],['Published articles',db.articles.length]];
  const metrics=counts.map(([label,count])=>'<div><span>'+label+'</span><strong>'+count+'</strong></div>').join('');
  const state=x=>x.active?'Active':'Inactive';
@@ -292,14 +296,23 @@ async function cms(){
    id:x.id||'row-'+i,cells:columns.map(([,read])=>read(x)??unavailable),archivable:!!x.active,
    actions:editable&&x.role!=='admin'?button('Edit','cms-edit','data-id="'+esc(x.id)+'"','secondary'):''
  }))}):'';
- const nav='<nav aria-label="CMS sections">'+menu+'</nav>';
- return '<div class="cms-shell"><header class="cms-top"><img class="cms-logo" src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong><button type="button" class="theme-switch" data-theme-toggle aria-label="Switch color theme" hidden></button>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work"><h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2>'+(special?(current==='claim'?await reservationsPanel():await calendarPanel(db.doctors)):'<section class="panel crm-records"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[current]?button('New record','cms-new','','secondary'):manager?button('New manager','cms-manager-new','','secondary'):'')+'</div>'+records+'</section>')+'</div></div>';
-
+ return cmsLayout(nav,'<h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2>'+(special?(current==='claim'?await reservationsPanel():await calendarPanel(db.doctors)):'<section class="panel crm-records"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[current]?button('New record','cms-new','','secondary'):manager?button('New manager','cms-manager-new','','secondary'):'')+'</div>'+records+'</section>'));
 }
+function cmsNavigation(){
+ const groups=[['Directory',['facility','doctor','insurer']],['Publishing',['page','article','social']],['Administration',['account','contact','audit','claim','calendar','manager']]];
+ const labels=Object.fromEntries(cmsKinds);
+ const home=button('Dashboard','cms-kind','data-id="dashboard" aria-pressed="'+(cmsKind==='dashboard')+'"','cms-section dash-home');
+ const menu=groups.map(([group,kinds])=>'<details open><summary>'+group+'</summary>'+kinds.map(id=>button(labels[id],'cms-kind','data-id="'+id+'" aria-pressed="'+(id===cmsKind)+'"','cms-section')).join('')+'</details>').join('');
+ return '<nav aria-label="CMS sections">'+home+menu+'</nav>';
+}
+function cmsLayout(nav,content){
+ return '<div class="cms-shell"><header class="cms-top"><img class="cms-logo" src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong><button type="button" class="theme-switch" data-theme-toggle aria-label="Switch color theme" hidden></button>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work">'+content+'</div></div>';
+}
+
 async function render(keepPublicFallback=false){
  const [r,id]=route(),t=++token;navRender(r);
  const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,register,profile,health,bookings:bookingsPage,cms};
- try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='cms')initCrm(main);if(r==='home')animateInsights();if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
+ try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='cms'){initCrm(main);mountDashboard(main);}if(r==='home')animateInsights();if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
  catch(e){if(t===token&&!keepPublicFallback)main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));}
 }
 function navigate(r){if(modal.open)modal.close();const to=pagePath(r);if(location.pathname+location.search===to)render();else location.assign(to);}
@@ -389,7 +402,8 @@ document.addEventListener('click',async e=>{
    return;
   }
   if(a==='cms-menu'){open('CMS sections',document.querySelector('.cms-side').innerHTML);return;}
-  if(a==='cms-kind'){if(modal.open)modal.close();cmsKind=id;cmsEditor=null;return render();}
+  if(a==='cms-refresh'){el.disabled=true;await reload().catch(()=>{});await render();main.querySelector('[data-action=cms-refresh]')?.focus({preventScroll:true});return;}
+  if(a==='cms-kind'){if(modal.open)modal.close();cmsKind=id;cmsEditor=null;return render().then(()=>{const destination=main.querySelector('.cms-work h1');destination?.setAttribute('tabindex','-1');destination?.focus();});}
   if(a==='cms-new'){if(cmsFields[cmsKind])openCrmEditor(cmsKind,null);return;}
   if(a==='cms-manager-new'){open('New facility manager',organizationSetup(),true);return;}
   if(a==='cms-edit'){

@@ -3,10 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": "24.x" },
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "build": "node worker/build.mjs",
-    "test": "npm run build && node qa.mjs && node worker/seo-check.mjs && node worker/vercel-check.mjs && node worker/contact-email-check.mjs && node worker/crm-table-check.mjs && node worker/crm-xlsx-check.mjs && node worker/crm-archive-check.mjs"
+    "test": "npm run build && node qa.mjs && node worker/seo-check.mjs && node worker/vercel-check.mjs && node worker/contact-email-check.mjs && node worker/crm-table-check.mjs && node worker/crm-xlsx-check.mjs && node worker/crm-archive-check.mjs && node worker/crm-dashboard-check.mjs"
   },
   "dependencies": {
     "@libsql/client": "0.18.0"

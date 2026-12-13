@@ -195,6 +195,38 @@ export function quote(f,insurer,p){
  return {status:f.prior?'Preauthorization required':'In network',base:fee,extra:0,patient:part,plan:insurer.plan,approval:f.prior?'Pending':'Not required'};
 }
 const cairoNow=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+async function crmDashboard(db){
+ const now=cairoNow(),today=now.slice(0,10);
+ const {results}=await db.prepare(`
+  WITH RECURSIVE days(day) AS (
+   SELECT date(?) UNION ALL SELECT date(day,'+1 day') FROM days WHERE day<date(?,'+13 days')
+  ), upcoming AS (
+   SELECT s.date AS day, count(*) AS count FROM bookings b JOIN slots s ON s.id=b.slot
+   WHERE b.state='Confirmed' AND s.date BETWEEN ? AND date(?,'+13 days') AND s.date||' '||s.time>=?
+   GROUP BY s.date
+  )
+  SELECT 'upcoming' AS group_id, days.day AS label, coalesce(upcoming.count,0) AS count
+   FROM days LEFT JOIN upcoming USING(day)
+  UNION ALL SELECT 'reservation', CASE WHEN state IN ('Confirmed','Attended','Cancelled','No show') THEN state ELSE 'Other' END, count(*)
+   FROM bookings GROUP BY 2
+  UNION ALL SELECT 'claim', CASE json_extract(data,'$.claim') WHEN 'Submitted' THEN 'Submitted' WHEN 'Paid (demo)' THEN 'Paid (demo)' END, count(*)
+   FROM bookings WHERE json_extract(data,'$.claim') IN ('Submitted','Paid (demo)') GROUP BY 2
+  UNION ALL SELECT 'network', CASE json_extract(data,'$.type') WHEN 'Hospital' THEN 'Hospitals' WHEN 'Clinic' THEN 'Clinics' WHEN 'Laboratory' THEN 'Laboratories' ELSE 'Other' END, count(*)
+   FROM records WHERE kind='facility' AND json_extract(data,'$.active')=1 GROUP BY 2
+  UNION ALL SELECT 'total', kind, count(*) FROM records
+   WHERE kind IN ('facility','doctor','article') AND json_extract(data,'$.active')=1 GROUP BY kind
+  UNION ALL SELECT 'total','patient',count(*) FROM accounts WHERE role='patient' AND active=1
+  ORDER BY group_id,label
+ `).bind(today,today,today,today,now).all();
+ const group=id=>results.filter(x=>x.group_id===id).map(({label,count})=>({label,count:Number(count)}));
+ const series=(id,labels)=>{
+  const counts=new Map(group(id).map(x=>[x.label,x.count]));
+  return labels.map(label=>({label,count:counts.get(label)??0})).filter(r=>r.label!=='Other'||r.count>0);
+ };
+ return {updatedAt:new Date().toISOString(),totals:Object.fromEntries(group('total').map(({label,count})=>[label,count])),
+  upcoming:group('upcoming'),reservations:series('reservation',['Confirmed','Attended','Cancelled','No show','Other']),
+  network:series('network',['Hospitals','Clinics','Laboratories','Other']),claims:series('claim',['Submitted','Paid (demo)'])};
+}
 const validDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&new Date(s+'T12:00:00Z').toJSON()?.slice(0,10)===s;
 const validTime=s=>typeof s==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 const unblocked="NOT EXISTS(SELECT 1 FROM records WHERE kind='blocked-slot' AND id=slots.id)";
@@ -659,6 +691,7 @@ export default {async fetch(req,env){
    const b=await body();if(!['Directory feedback','Demo access','Partnership enquiry'].includes(b.topic))bad('Choose a sample topic.');
    const id=uid();await save(db,'contact',id,{topic:b.topic,created:new Date().toISOString(),status:'New sample request'});return json({reference:id.slice(0,8),ok:true},201);
   }
+  if(path==='/api/cms/dashboard'&&m==='GET'){require('admin');return json(await crmDashboard(db));}
   if(path==='/api/cms'&&m==='GET'){
    require('admin');const kind=u.searchParams.get('kind');
    if(kind==='account'){const rr=await db.prepare('SELECT id,username,display,role,active FROM accounts ORDER BY id').all();const assignmentRows=await db.prepare("SELECT id,json_extract(data,'$.plan') AS plan,json_extract(data,'$.status') AS status FROM records WHERE kind='private-profile'").all();const profiles=new Map(assignmentRows.results.map(p=>[p.id,p]));const plans=await list(db,'insurer');return json({rows:rr.results.map(r=>{const p=profiles.get(r.id),ins=plans.find(i=>i.id===p?.plan);return {...r,company:ins?.name,plan:ins?.plan,assignmentStatus:p?.status};})});}
