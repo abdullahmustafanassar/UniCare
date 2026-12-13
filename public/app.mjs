@@ -32,7 +32,7 @@ function navRender(name){
  $('account').innerHTML='<div class="actions">'+button('Menu','menu','aria-controls="nav" aria-expanded="false"','ghost menu-btn')+(user?link(user.role==='admin'?'Admin CMS':'My account',user.role==='admin'?'cms':'profile','ghost'):link('Sign in','login','ghost'))+'</div>';
 }
 function facilityCard(f){const g=f.gallery?.[0];return '<article class="cover-card">'+(g?img(g.src,g.alt,'loading="lazy"'):'')+'<div class="inner">'+badge(f.type)+'<h3>'+esc(f.name)+'</h3><p class="muted">'+esc(f.region)+' · '+esc(f.specialty)+'</p>'+link('View facility and doctors','facility/'+f.id,'secondary')+'</div></article>';}
-const articleImage=a=>/^\/blog-images\/A\d{2}\.svg$/.test(a.image??'')?a.image:'';
+const articleImage=a=>/^\/(?:blog-images\/A\d{2}\.svg|blog-photos\/A\d{2}\.webp)$/.test(a.image??'')?a.image:'';
 function articlesGrid(a){return '<div class="grid article-grid">'+a.map(x=>{
  const image=articleImage(x);
  return '<article class="cover-card blog-card">'+(image?'<a class="blog-cover-link" href="/article/'+esc(x.id)+'" aria-label="'+esc(x.title)+'">'+img(image,'','loading="lazy" decoding="async" width="960" height="540"')+'</a>':'')+
@@ -209,7 +209,8 @@ async function article(id){
  const a=await api('article?id='+encodeURIComponent(id)),image=articleImage(a);
  const primary=/^https:\/\//.test(a.source??'')?'<a href="'+esc(a.source)+'" target="_blank" rel="noopener noreferrer">Read the primary source</a>':'';
  const stamp=a.reviewedAt?'<p class="article-date">Sources checked <time datetime="'+esc(a.reviewedAt)+'">'+esc(new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(a.reviewedAt+'T12:00:00Z')))+'</time></p>':'';
- const figure=image?'<figure class="article-figure">'+img(image,a.imageAlt||'','width="960" height="540" fetchpriority="high"')+'<figcaption>UniCare editorial illustration</figcaption></figure>':'';
+ const credit=/^https:\/\/www\.pexels\.com\/photo\/[a-z0-9-]+-\d+\/$/.test(a.imageSource??'')?'<figcaption>Illustrative stock photo · <a href="'+esc(a.imageSource)+'" rel="noopener noreferrer">Pexels</a></figcaption>':'<figcaption>UniCare editorial illustration</figcaption>';
+ const figure=image?'<figure class="article-figure">'+img(image,a.imageAlt||'','width="960" height="540" fetchpriority="high"')+credit+'</figure>':'';
  return mast(a.category,a.title,a.summary)+section('<article class="panel article-reading">'+stamp+figure+String(a.body).split(/\n+/).filter(Boolean).map(line=>'<p>'+esc(line)+'</p>').join('')+'<div class="article-source">'+primary+'<p class="hint">General education only. For advice about your situation, speak to your care team.</p></div>'+link('Back to blog','blog','secondary')+'</article>');
 }
 const cmsFields={

@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {handle} from '../api/unicare.mjs';
+import {articles} from '../public/blog-seed.mjs';
+const base='https://demo.example';
+const get=path=>handle(new Request(base+path));
+const catalog=await (await get('/api/catalog')).json();
+assert.equal(catalog.articles.length,articles.length);
+const hashes=new Set(), sources=new Set();
+await Promise.all(catalog.articles.map(async (item,i)=>{
+ const path='/blog-photos/'+item.id+'.webp';
+ assert.equal(item.image,path);
+ assert.ok(item.imageAlt.length>20);
+ assert.match(item.imageSource,/^https:\/\/www\.pexels\.com\/photo\/[^/]+\/$/);
+ sources.add(item.imageSource);
+ const [asset,page,api]=await Promise.all([get(path),get('/article/'+item.id),get('/api/article?id='+item.id)]);
+ assert.equal(asset.status,200);assert.equal(asset.headers.get('content-type'),'image/webp');
+ const data=Buffer.from(await asset.arrayBuffer());
+ assert.equal(data.subarray(8,12).toString(),'WEBP');hashes.add(createHash('sha256').update(data).digest('hex'));
+ assert.equal(page.status,200);
+ const markup=await page.text();assert.ok(markup.includes(path));assert.ok(markup.includes(item.imageSource));
+ const detail=await api.json();assert.equal(detail.image,path);assert.equal(detail.body,articles[i].body);assert.equal(detail.source,articles[i].source);
+}));
+assert.equal(hashes.size,articles.length);
+assert.equal(sources.size,articles.length);
+console.log('Verified 50 distinct photographic WebP covers, matching preview APIs and rendered credits, and unchanged copy and references.');

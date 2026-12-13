@@ -1,5 +1,6 @@
 import {providers as initialProviders,plans as initialPlans} from '../public/engine.mjs';
 import {articles} from '../public/blog-seed.mjs';
+import {blogPhotos} from './blog-photos.mjs';
 import {legacy} from './blog-legacy.mjs';
 import {facilityDetails} from '../public/facility-seed.mjs';
 const json=(o,status=200,h={})=>Response.json(o,{status,headers:{'x-robots-tag':'noindex, nofollow','cache-control':'no-store','x-content-type-options':'nosniff',...h}});
@@ -37,7 +38,7 @@ function catalogSeed(){
 }
 export function previewCatalog(withBodies=false){
  const {a,docs,insurers,pages}=catalogSeed();
- return {facilities:a.map(x=>({...x.data,id:x.id})),doctors:docs.map(x=>{const {account,...clean}=x.data;return {...clean,id:x.id}}),insurers:insurers.map(x=>({...x.data,id:x.id})),pages:pages.map(([id,title,body])=>({id,title,body,active:true})),articles:articles.map(({body,...a},i)=>({...a,...(withBodies?{body}:{}),id:'A'+String(i+1).padStart(2,'0')}))};
+ return {facilities:a.map(x=>({...x.data,id:x.id})),doctors:docs.map(x=>{const {account,...clean}=x.data;return {...clean,id:x.id}}),insurers:insurers.map(x=>({...x.data,id:x.id})),pages:pages.map(([id,title,body])=>({id,title,body,active:true})),articles:articles.map(({body,...a},i)=>presentArticle({...a,...(withBodies?{body}:{}),id:idForArticle(i)}))};
 }
 const idForArticle = i => 'A'+String(i+1).padStart(2,'0');
 const editorialMarker = 'blog-review-2026-12-09';
@@ -244,7 +245,22 @@ const footerSocial=rows=>{
 };
 const escapeHTML=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const from64=a=>Uint8Array.from(atob(a),c=>c.charCodeAt(0));
-const articleFigure=a=>/^\/blog-images\/A\d{2}\.svg$/.test(a?.image??'')?'<figure class="article-figure"><img src="'+escapeHTML(a.image)+'" alt="'+escapeHTML(a.imageAlt??'')+'" width="960" height="540"></figure>':'';
+// Replace only the original editorial artwork, never CMS-authored records or custom covers.
+function presentArticle(a){
+ const photo=Object.hasOwn(blogPhotos,a.id)?blogPhotos[a.id]:null;
+ const reference=reviewedArticles.get(a.id);
+ if(!photo||a.title!==reference?.title||a.image!=='/blog-images/'+a.id+'.svg')return a;
+ const [imageAlt,imageSource]=photo;
+ return {...a,image:'/blog-photos/'+a.id+'.webp',imageAlt,imageSource};
+}
+const photoSource=u=>/^https:\/\/www\.pexels\.com\/photo\/[a-z0-9-]+-\d+\/$/.test(u??'')?u:'';
+const articleFigure=article=>{
+ const a=presentArticle(article);
+ if(!/^\/(?:blog-images\/A\d{2}\.svg|blog-photos\/A\d{2}\.webp)$/.test(a.image??''))return '';
+ const src=photoSource(a.imageSource);
+ return '<figure class="article-figure"><img src="'+escapeHTML(a.image)+'" alt="'+escapeHTML(a.imageAlt??'')+'" width="960" height="540" fetchpriority="high">'+
+  (src?'<figcaption>Illustrative stock photo · <a href="'+escapeHTML(src)+'" rel="noopener noreferrer">Pexels</a></figcaption>':'')+'</figure>';
+};
 const staticArticle=a=>{
  const link=/^https:\/\//.test(a.source??'')?'<p><a href="'+escapeHTML(a.source)+'" rel="noopener noreferrer">Read the primary source</a></p>':'';
  return '<section class="shell section"><article class="panel article-reading">'+articleFigure(a)+String(a.body??'').split(/\n+/).filter(Boolean).map(x=>'<p>'+escapeHTML(x)+'</p>').join('')+link+'</article></section>';
@@ -288,7 +304,7 @@ async function sitePage(u,env){
  }
  if(raw!=='/index.html'&&assets[raw]){
   const [type,a]=assets[raw];
-  return new Response(from64(a),{headers:{'content-type':type,'cache-control':raw.startsWith('/favicon')||raw==='/apple-touch-icon.png'?'public, max-age=3600':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
+  return new Response(from64(a),{headers:{'content-type':type,'cache-control':raw.startsWith('/favicon')||raw==='/apple-touch-icon.png'?'public, max-age=3600':raw.startsWith('/blog-photos/')?'public, max-age=86400':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
  }
  const path=raw==='/index.html'?'/':raw.replace(/\/$/,'')||'/';
  const found=path.match(/^\/(facility|doctor|article)\/([A-Za-z0-9_-]{1,64})$/);
@@ -368,9 +384,9 @@ export default {async fetch(req,env){
   }
   if(path==='/api/catalog'&&m==='GET'){
    const [facilities,doctors,insurers,pages,blog]=await Promise.all(['facility','doctor','insurer','page','article'].map(k=>list(db,k)));
-   return json({facilities:facilities.filter(x=>x.active),doctors:doctors.filter(x=>x.active).map(({account,...d})=>d),insurers:insurers.filter(x=>x.active),pages:pages.filter(x=>x.active),articles:blog.filter(x=>x.active).map(({body,...x})=>x)});
+   return json({facilities:facilities.filter(x=>x.active),doctors:doctors.filter(x=>x.active).map(({account,...d})=>d),insurers:insurers.filter(x=>x.active),pages:pages.filter(x=>x.active),articles:blog.filter(x=>x.active).map(({body,...x})=>presentArticle(x))});
   }
-  if(path==='/api/article'&&m==='GET'){const r=await entry(db,'article',u.searchParams.get('id'));if(!r?.active)bad('Article not found.',404);return json(r);}
+  if(path==='/api/article'&&m==='GET'){const r=await entry(db,'article',u.searchParams.get('id'));if(!r?.active)bad('Article not found.',404);return json(presentArticle(r));}
   if(path==='/api/availability'&&m==='GET'){
    const d=await entry(db,'doctor',u.searchParams.get('doctor'));if(!d?.active)bad('Doctor unavailable.',404);
    const rr=await db.prepare("SELECT id,date,time FROM slots WHERE doctor=? AND date||' '||time>? AND "+unblocked+" AND "+unbooked+" ORDER BY date,time LIMIT 120").bind(d.id,cairoNow()).all();return json({slots:rr.results});
