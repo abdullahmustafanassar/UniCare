@@ -99,6 +99,7 @@ export async function handle(input) {
   if (!DB && url.pathname.startsWith('/api/')) return missing(req,databaseError);
   return worker.fetch(req, {
     ASSETS, DB, PRODUCTION, CONTACT_READY:PRODUCTION && contactReady(process.env,url.origin),
+    ACCOUNT_RECOVERY: {enabled:process.env.UNICARE_RECOVERY_LIVE,secret:process.env.UNICARE_RECOVERY_SECRET,apiKey:process.env.RESEND_API_KEY,trustProxy:process.env.VERCEL==='1'},
     UNICARE_ADMIN_PASSWORD: process.env.UNICARE_ADMIN_PASSWORD,
     UNICARE_TEST_PASSWORD: process.env.UNICARE_TEST_PASSWORD
   });

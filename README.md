@@ -55,12 +55,29 @@ Use `npm ci` and `npm test` for the Vercel adapter tests in addition to the exis
 
 The /contact page has a general enquiry form and a separate, labelled fictional CMS enquiry. The contact-email route does not read or write patient/demo records. If mail and verification are not configured, the real form is disabled and no verification script is loaded. The existing sample flow remains available.
 
-Before enabling this in Vercel Production, verify the destination inbox info@unicareegy.com can receive mail, authorize and verify a UniCare From address with Resend (prefer a dedicated sending subdomain), and provision a Turnstile widget restricted to www.unicareegy.com. Set:
+Before enabling this in Vercel Production, verify the destination inbox info@unicareegy.com can receive mail, authorize and verify `unicareegy.com` for Resend sending while keeping Lark as the receiving provider, and provision a Turnstile widget restricted to www.unicareegy.com. Set:
 
-- UNICARE_CONTACT_FROM (for example UniCare Website <website@send.unicareegy.com>)
+- UNICARE_CONTACT_FROM (use `UniCare Website <info@unicareegy.com>`)
 - RESEND_API_KEY (server secret)
 - UNICARE_TURNSTILE_SITE_KEY (public widget identifier)
 - UNICARE_TURNSTILE_SECRET_KEY (server secret)
 - UNICARE_CONTACT_LIVE=1 only after setup is complete
 
-No host-wide verification challenge is needed. The browser only loads Turnstile on the active contact page, and the contact CSP alone allows that provider. The endpoint accepts only canonical same-origin JSON, checks the one-time action/hostname-bound Turnstile token, limits request size, and throttles locally to six attempts per edge client per minute. The throttling counter is per function instance, not a global quota. Consider a provider-side rate limit restricted to this one form endpoint for higher-traffic production use. A successful API result means provider acceptance, not independently verified inbox delivery. Do not use this general form for medical information, insurance or national IDs, records, or emergencies. Provider secrets never belong in the checkout.
+See the [mail activation checklist](docs/mail-activation.md) for DNS and delivery verification. No host-wide verification challenge is needed. The browser only loads Turnstile on the active contact page, and the contact CSP alone allows that provider. The endpoint accepts only canonical same-origin JSON, checks the one-time action/hostname-bound Turnstile token, limits request size, and throttles locally to six attempts per edge client per minute. The throttling counter is per function instance, not a global quota. Consider a provider-side rate limit restricted to this one form endpoint for higher-traffic production use. A successful API result means provider acceptance, not independently verified inbox delivery. Do not use this general form for medical information, insurance or national IDs, records, or emergencies. Provider secrets never belong in the checkout.
+
+### Optional verified account recovery
+
+Password recovery is off by default. Enable it only on the canonical production
+host after confirming the separate `info@unicareegy.com` mailbox receives and
+sends mail, and that your Resend sending domain authorizes the exact
+`UniCare <info@unicareegy.com>` From address. Set verified production secrets
+privately in Vercel: `RESEND_API_KEY`, `UNICARE_RECOVERY_SECRET` (at least 32
+cryptographically random characters), and then `UNICARE_RECOVERY_LIVE=1`.
+Redeploy and run a real mail round-trip with an approved test account before
+announcing the feature.
+
+Existing demo accounts have no inferred email addresses. Once enabled, eligible self-registered patients and doctors see
+Profile → Account security → Add recovery email. The user must re-enter
+the current password and verify control of the inbox. The login page reset
+requires both the demo username and verified email. Reset revokes all sessions.
+Shared seeded demo accounts, administrators and managed roles cannot enroll.

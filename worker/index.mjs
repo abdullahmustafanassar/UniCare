@@ -1,3 +1,4 @@
+import {handleAccountRecovery} from './account-recovery.mjs';
 import {providers as initialProviders,plans as initialPlans} from '../public/engine.mjs';
 import {articles} from '../public/blog-seed.mjs';
 import {blogPhotos} from './blog-photos.mjs';
@@ -67,7 +68,8 @@ const accounts=[
  ['demo-patient','patient','Demo Patient One'],
  ['demo-doctor','doctor','Dr. Mara Sample']
 ];
-const sessionCookie=(v,age)=>'uc_session='+v+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age='+age;
+const sessionCookie=(v,age)=>'uc_session='+v+'; HttpOnly; Secure; SameSite=Strict; Path=/'+(age===undefined?'':'; Max-Age='+age);
+const SESSION_SECONDS=4*60*60, REMEMBER_SECONDS=30*24*60*60;
 const masters=['facility','doctor','insurer','article','page','social'];
 let seeded;
 function catalogSeed(){
@@ -317,6 +319,7 @@ const PAGE_META={
  '/bookings':['My Reservations','Sign in to your private UniCare demo account to track sample reservations.'],
  '/profile':['My Profile','Sign in to view your private UniCare demo profile and sample documents.'],
  '/health':['My Health Record','Explore sample health record workflows and consent controls. No real records are accepted.'],
+ '/reset-password':['Password Recovery','Verify a recovery email to reset your UniCare password.'],
  '/login':['Sign In','Sign in with a fictional test account to try the private UniCare demo.'],
  '/register':['Create a Demo Account','Register a fictional patient or doctor account. No real names, emails or IDs are needed.'],
  '/cms':['Admin CMS','Private content administration for the UniCare demo.']
@@ -477,22 +480,30 @@ export default {async fetch(req,env){
   const a=await auth(db,req);
   const require=(...roles)=>{if(!a)bad('Sign in with a demo account first.',401);if(!roles.includes(a.role))bad('This action needs a different demo role.',403);return a;};
   const body=()=>req.json().catch(()=>bad('Invalid request.'));
-  const setSession=async r=>{const tok=uid();await db.prepare('INSERT INTO sessions VALUES (?,?,?)').bind(await tokenKey(tok),r.id,Date.now()+4*3600000).run();return json({user:safeUser(r)},200,{'set-cookie':sessionCookie(tok,14400)})};
+  if(path==='/api/password-recovery')return await handleAccountRecovery(req,{db,actor:a,hashPassword:hash,production:env.PRODUCTION,config:env.ACCOUNT_RECOVERY});
+  const setSession=async (r,remember=false)=>{
+   const tok=uid(),seconds=remember?REMEMBER_SECONDS:SESSION_SECONDS;
+   // A concurrent password reset or account suspension must not mint a fresh session.
+   const inserted=await db.prepare('INSERT INTO sessions(token,account_id,expires) SELECT ?,id,? FROM accounts WHERE id=? AND active=1 AND salt=? AND secret=?')
+    .bind(await tokenKey(tok),Date.now()+seconds*1000,r.id,r.salt,r.secret).run();
+   if(!inserted.meta.changes)bad('Account credentials changed. Please sign in again.',401);
+   return json({user:safeUser(r)},200,{'set-cookie':sessionCookie(tok,remember?seconds:undefined)});
+  };
   if(path==='/api/session'&&m==='GET')return json({user:a?safeUser(a):null});
   if(path==='/api/logout'&&m==='POST'){if(cookie(req))await db.prepare('DELETE FROM sessions WHERE token=?').bind(await tokenKey(cookie(req))).run();return json({ok:true},200,{'set-cookie':sessionCookie('',0)});}
   if(path==='/api/login'&&m==='POST'){
    const b=await body(),username=clean(b.username,48).toLowerCase(),pw=clean(b.password,100);
    const r=await db.prepare('SELECT * FROM accounts WHERE username=? AND active=1').bind(username).first();
    if(!r||await hash(pw,r.salt)!==r.secret)bad('Demo username or password is incorrect.',401);
-   return setSession(r);
+   return setSession(r,b.remember===true);
   }
   if(path==='/api/register'&&m==='POST'){
    const b=await body(),name=clean(b.username,45).toLowerCase(),password=typeof b.password==='string'&&b.password.length<=100?b.password:'';
    if(!/^demo-[a-z][a-z0-9-]{2,30}$/.test(name)||!['patient','doctor'].includes(b.role))bad('Use a new demo- alias and select patient or doctor.');
    if(password.length<16)bad('Choose a unique demo password with at least 16 characters.');
    const exists=await db.prepare('SELECT id FROM accounts WHERE username=?').bind(name).first();if(exists)bad('That demo alias is already registered.',409);
-   const salt=uid(),r={id:name,username:name,role:b.role,display:'Sample '+b.role+' '+name.slice(5)};
-   await db.prepare('INSERT INTO accounts(id,username,role,display,salt,secret) VALUES (?,?,?,?,?,?)').bind(r.id,name,b.role,r.display,salt,await hash(password,salt)).run();
+   const salt=uid(),secret=await hash(password,salt),r={id:name,username:name,role:b.role,display:'Sample '+b.role+' '+name.slice(5),salt,secret};
+   await db.prepare('INSERT INTO accounts(id,username,role,display,salt,secret) VALUES (?,?,?,?,?,?)').bind(r.id,name,b.role,r.display,r.salt,r.secret).run();
    return setSession(r);
   }
   if(path==='/api/catalog'&&m==='GET'){

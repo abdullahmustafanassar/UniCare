@@ -37,3 +37,19 @@ WHEN NEW.slot<>OLD.slot AND NEW.state<>'Cancelled' AND EXISTS (
  WHERE target.id=NEW.slot AND busy.id<>OLD.id AND (busy.patient=NEW.patient OR busy.doctor=target.doctor OR
  (busy.clinician<>'' AND busy.clinician=json_extract(d.data,'$.account'))))
 BEGIN SELECT RAISE(IGNORE); END;
+--> statement-breakpoint
+CREATE TRIGGER IF NOT EXISTS revoke_sessions_on_account_status_change AFTER UPDATE OF active ON accounts
+WHEN OLD.active=0 OR NEW.active=0
+BEGIN DELETE FROM sessions WHERE account_id=NEW.id; END;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS recovery_emails (account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, address TEXT NOT NULL, verified_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS recovery_challenges (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, address TEXT NOT NULL, password_salt TEXT NOT NULL, purpose TEXT NOT NULL, digest TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, consumed TEXT);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS recovery_challenge_expiry ON recovery_challenges(expires);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS recovery_challenge_account ON recovery_challenges(account_id,purpose);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS recovery_limits (digest TEXT NOT NULL, bucket INTEGER NOT NULL, hits INTEGER NOT NULL, PRIMARY KEY(digest,bucket));
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS recovery_limit_expiry ON recovery_limits(bucket);

@@ -131,8 +131,13 @@ input::placeholder,textarea::placeholder {color:var(--copy);opacity:.87}
   .hero .uc-hero-emblem {padding:0 0 20px}
   .uc-hero-emblem svg {width:min(86%,400px)}
 }
+.header .public-logout{width:44px;padding:0}
+.header .public-logout svg{width:19px;height:19px}
 @media(max-width:370px){
   .header-tools {gap:3px}
+  .header-tools:has(.public-logout) .actions{gap:4px}
+  .header-tools:has(.public-logout) .actions .ghost{padding-inline:7px;font-size:.85rem}
+  .header-tools:has(.public-logout) .actions .public-logout{padding:0;width:38px}
   .header-inner {column-gap:4px}
   .header-inner .logo {width:112px;height:auto}
 }

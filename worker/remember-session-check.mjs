@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFile} from 'node:fs/promises';
+import worker from './index.mjs';
+
+const db=new DatabaseSync(':memory:');
+db.exec(await readFile(new URL('../drizzle/0000_unicare.sql',import.meta.url),'utf8'));
+const q=(sql,args=[])=>({bind:(...v)=>q(sql,v),all:async()=>({results:db.prepare(sql).all(...args)}),first:async()=>db.prepare(sql).get(...args),run:async()=>({meta:db.prepare(sql).run(...args)})});
+const env={DB:{prepare:q,batch:async stmts=>Promise.all(stmts.map(x=>x.run()))},UNICARE_ADMIN_PASSWORD:'dashboard-test-admin-password',UNICARE_TEST_PASSWORD:'dashboard-test-user-password'};
+const request=(path,cookie,body)=>worker.fetch(new Request('https://unicare.test'+path,{method:body?'POST':'GET',headers:{...(cookie?{cookie}:{}),'content-type':'application/json'},body:JSON.stringify(body)}),env);
+const get=(path,cookie)=>request(path,cookie);
+const login=remember=>request('/api/login',null,{username:'demo-admin',password:env.UNICARE_ADMIN_PASSWORD,...(remember===undefined?{}:{remember})});
+for(const choice of [undefined,false,'true',true]){
+ const start=Date.now(),response=await login(choice);
+ assert.equal(response.status,200);
+ const header=response.headers.get('set-cookie'),token=header.split(';')[0];
+ assert.match(header,/; HttpOnly; Secure; SameSite=Strict; Path=\//);
+ if(choice===true)assert.match(header,/; Max-Age=2592000/);else assert.doesNotMatch(header,/; Max-Age=/);
+ const ttl=choice===true?2592000000:14400000;
+ const r=db.prepare("SELECT expires,token FROM sessions WHERE account_id='demo-admin' ORDER BY rowid DESC LIMIT 1").get();
+ assert(r.expires>=start+ttl&&r.expires<=Date.now()+ttl);
+ assert.notEqual(r.token,token.split('=')[1]);
+ assert.equal((await (await get('/api/session',token)).json()).user?.role,'admin');
+ const signout=await request('/api/logout',token,{});
+ assert.match(signout.headers.get('set-cookie'),/; Max-Age=0/);
+ assert.equal((await (await get('/api/session',token)).json()).user,null);
+}
+const remembered=(await login(true)).headers.get('set-cookie').split(';')[0];
+db.prepare("UPDATE sessions SET expires=0 WHERE account_id='demo-admin'").run();
+assert.equal((await (await get('/api/session',remembered)).json()).user,null);
+const normal=(await login(true)).headers.get('set-cookie').split(';')[0];
+db.prepare("UPDATE accounts SET active=0 WHERE id='demo-admin'").run();
+assert.equal((await (await get('/api/session',normal)).json()).user,null);
+assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sessions WHERE account_id='demo-admin'").get().count,0);
+db.prepare("UPDATE accounts SET active=1 WHERE id='demo-admin'").run();
+assert.equal((await (await get('/api/session',normal)).json()).user,null);
+const registered=await request('/api/register',null,{username:'demo-check-register',password:'new-test-account-password',role:'patient'});
+assert.equal(registered.status,200);
+assert.doesNotMatch(registered.headers.get('set-cookie'),/; Max-Age=/);
+console.log('Remember Me: 30-day strict opt-in, 4-hour non-persistent fallback, cookie protection, logout/expiry/disabled-account revocation, registration verified.');

@@ -48,7 +48,7 @@ function openCrmEditor(kind,record){
 }
 function navRender(name){
  $('nav').classList.remove('is-open');$('nav').innerHTML=nav.map(([r,n])=>'<a href="'+pagePath(r)+'"'+(name===r?' aria-current="page"':'')+'>'+esc(n)+'</a>').join('');
- $('account').innerHTML='<div class="actions">'+button('Menu','menu','aria-controls="nav" aria-expanded="false"','ghost menu-btn')+(user?link(user.role==='admin'?'Admin CMS':'My account',user.role==='admin'?'cms':'profile','ghost'):link('Sign in','login','ghost'))+'</div>';
+ $('account').innerHTML='<div class="actions">'+button('Menu','menu','aria-controls="nav" aria-expanded="false"','ghost menu-btn')+(user?link(user.role==='admin'?'Admin CMS':'My account',user.role==='admin'?'cms':'profile','ghost')+('<button type="button" class="ghost public-logout" data-action="logout" aria-label="Sign out" title="Sign out">'+crmIcon('logout')+'</button>'):link('Sign in','login','ghost'))+'</div>';
 }
 function facilityCard(f){const g=f.gallery?.[0];return '<article class="cover-card">'+(g?img(g.src,g.alt,'loading="lazy"'):'')+'<div class="inner">'+badge(f.type)+'<h3>'+esc(f.name)+'</h3><p class="muted">'+esc(f.region)+' · '+esc(f.specialty)+'</p>'+link('View facility and doctors','facility/'+f.id,'secondary')+'</div></article>';}
 const articleImage=a=>/^\/(?:blog-images\/A\d{2}\.svg|blog-photos\/A\d{2,6}\.webp)$/.test(a.image??'')?a.image:'';
@@ -127,7 +127,24 @@ function slotDialog(slot,doctor,day,time){
  if(user?.role!=='patient'){open('Patient sign-in required','<p>Sign in or register as a demo patient, then select a slot.</p>'+link('Sign in','login'));return;}
  booking={slot,doctor,facility:f.id,key:crypto.randomUUID()};open('Review reservation','<p>'+esc(d.display)+' · '+esc(f.name)+'<br>'+esc(dateText(day))+' · '+esc(time)+' Cairo local time</p><form id="reserve" class="stack">'+field('Insurance company and plan, or self-pay',sel('plan',plans()))+field('Synthetic membership reference (insured bookings)',inp('member','','autocomplete="off" placeholder="From My Profile" maxlength="32"'))+'<div id="booking-quote" aria-live="polite"></div>'+button('Review coverage and fees','quote-booking')+'<div id="booking-final"></div></form>');
 }
-function login(){return mast('Private demo access','Sign in to UniCare','Use test credentials only. Do not reuse a personal password.')+section('<div class="two"><div class="panel"><h2>Sign in</h2><form id="login" class="stack">'+field('Demo username',inp('username','','required autocomplete="username" placeholder="demo-patient"'))+field('Demo password',inp('password','','required type="password" autocomplete="current-password"'))+'<button class="btn">Sign in</button></form></div><div class="panel soft"><h2>Test accounts</h2><p>Patient: <strong>demo-patient</strong><br>Doctor: <strong>demo-doctor</strong><br>Insurance reviewer: <strong>demo-insurance</strong><br>Enter the demo password supplied by the site administrator.</p><p>Don’t have a test login?</p>'+link('Register a test account','register','secondary')+'</div></div>')}
+let resetFlow={challenge:'',message:'',complete:false},enrollmentChallenge='';
+const recoveryPasswordInput=(name,autocomplete)=>inp(name,'','type="password" required minlength="16" maxlength="100" autocomplete="'+autocomplete+'"');
+const recoveryEmailInput=()=>inp('email','','type="email" required maxlength="180" autocomplete="email" placeholder="you@example.com"');
+const recoveryCodeInput=()=>inp('code','','required inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" placeholder="00000000"');
+const recoveryAlert=()=>'<p class="hint" id="recovery-error" aria-live="polite"></p>';
+async function resetPassword(){
+ const gate=await api('password-recovery').catch(()=>({enabled:false}));
+ const start='<form id="recovery-reset-start" class="stack">'+field('Demo username',inp('alias','','required maxlength="64" autocomplete="username"'))+field('Verified recovery email',recoveryEmailInput())+'<button class="btn">Send verification code</button>'+recoveryAlert()+'</form>';
+ const finish='<p>'+esc(resetFlow.message)+'</p><form id="recovery-reset-finish" class="stack">'+field('Eight-digit verification code',recoveryCodeInput())+field('New password',recoveryPasswordInput('password','new-password'))+field('Confirm new password',recoveryPasswordInput('confirmPassword','new-password'))+'<button class="btn">Reset password</button>'+recoveryAlert()+'</form>'+button('Start over','recovery-restart','','ghost');
+ const status=resetFlow.complete?msg('Your password was reset and previous sessions were signed out.'):!gate.enabled?msg('Email recovery is not enabled yet. Contact your UniCare demo administrator for help.'):resetFlow.challenge?finish:start;
+ return mast('Account security','Reset your password','Recover your access with a verified email.')+section('<article class="panel form-box"><h2>Password recovery</h2>'+status+'<div class="actions">'+link('Back to sign in','login','ghost')+'</div></article>');
+}
+function showEnrollment(confirm=false,message=''){
+ const body=confirm?'<p>'+esc(message)+'</p><form id="recovery-enroll-finish" class="stack">'+field('Eight-digit verification code',recoveryCodeInput())+'<button class="btn">Verify email</button>'+recoveryAlert()+'</form>':
+  '<p>This email is used for account recovery, not as a medical contact. Adding a different verified email replaces your previous recovery address.</p><form id="recovery-enroll-start" class="stack">'+field('Recovery email',recoveryEmailInput())+field('Current password',recoveryPasswordInput('password','current-password'))+'<button class="btn">Send verification code</button>'+recoveryAlert()+'</form>';
+ open('Recovery email',body);modal.querySelector('input')?.focus();
+}
+function login(){return mast('Private demo access','Sign in to UniCare','Use test credentials only. Do not reuse a personal password.')+section('<div class="two"><div class="panel"><h2>Sign in</h2><form id="login" class="stack">'+field('Demo username',inp('username','','required autocomplete="username" placeholder="demo-patient"'))+field('Demo password',inp('password','','required type="password" autocomplete="current-password"'))+checkLine('remember','Remember me on this device')+'<button class="btn">Sign in</button>'+link('Forgot password?','reset-password','ghost')+'</form></div><div class="panel soft"><h2>Test accounts</h2><p>Patient: <strong>demo-patient</strong><br>Doctor: <strong>demo-doctor</strong><br>Insurance reviewer: <strong>demo-insurance</strong><br>Enter the demo password supplied by the site administrator.</p><p>Don’t have a test login?</p>'+link('Register a test account','register','secondary')+'</div></div>')}
 function register(){return mast('Private demo access','Register a test account','Use a fictitious username. We do not collect names, emails or national IDs.')+section('<form id="register" class="panel form-box stack">'+field('Test username',inp('username','','required pattern="demo-[a-z][a-z0-9-]{2,30}" placeholder="demo-cobalt"'))+field('Account type',sel('role',opt('patient','Patient')+opt('doctor','Doctor')))+field('Unique demo password',inp('password','','required type="password" minlength="16" maxlength="100" autocomplete="new-password"'))+'<p class="hint">Use a password created for this demo, not a personal password.</p><button class="btn">Register demo account</button></form>')}
 const signin=(name)=>mast('Private demo access',name,'Sign in with a test account to continue.')+section(link('Sign in','login'));
 const profileLabels={avatar:'Main portrait',district:'Residential district',contact:'Contact channel',emergency:'Emergency contact',ageBand:'Age group',allergies:'Allergy summary',medicines:'Medication summary',history:'Visit history',qualification:'Qualification',credentialStatus:'Credential review',consultation:'Consultation format',plan:'Assigned plan',status:'Membership status',period:'Benefit period'};
@@ -208,6 +225,7 @@ async function profile(){
  if(!user)return signin('My profile');
  const p=await api('profile'),role=p.user.role,patient=role==='patient',doctor=role==='doctor',admin=role==='admin';
  const detail=patient||doctor?await api('profile-detail'):null;
+ const recovery=await api('password-recovery').catch(()=>({enabled:false}));
  const roleName=profileRoles[role]||'Member',portrait=rolePortrait(detail);
  const initials=p.user.display.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase();
  const identity=portrait?img(portrait,'','width="96" height="96"'):('<span aria-hidden="true">'+esc(initials)+'</span>');
@@ -240,7 +258,7 @@ async function profile(){
  if(role==='facility')workspace+=accountPanel('network',await managerSettings().catch(()=>msg('Facility settings are temporarily unavailable.')));
  const side=detail?panel(patient?'At a glance':'Professional details',profileFacts(patient?(detail.coverage??{}):detail.values,patient?{company:'Insurance company',plan:'Plan',status:'Coverage status'}:{qualification:'Qualification',credentialStatus:'Credential review',consultation:'Consultation format'})):'';
  return '<div class="shell uc-profile"><div class="uc-profile-head"><div class="uc-profile-identity"><div class="uc-profile-avatar">'+identity+'</div><div class="uc-profile-name">'+subgroup('My profile')+'<h1>'+esc(p.user.display)+'</h1><p>'+esc(roleName)+' · '+esc(p.user.username)+'</p></div></div><div class="actions">'+quick+'</div></div>'+accountTabs(menu)+'<div class="uc-profile-layout"><div class="uc-profile-main">'+workspace+'</div><aside class="uc-profile-side" aria-label="Account information">'+side+
- '<article class="panel"><h2>Account tools</h2><div class="uc-profile-tools">'+(admin?link('Manage UniCare','cms','ghost'):link('Reservation management','bookings','ghost'))+(detail?link('Health record tools','health','ghost'):'')+link('Back to website','home','ghost')+'</div></article></aside></div></div>';
+ '<article class="panel"><h2>Account tools</h2><div class="uc-profile-tools">'+(admin?link('Manage UniCare','cms','ghost'):link('Reservation management','bookings','ghost'))+(detail?link('Health record tools','health','ghost'):'')+link('Back to website','home','ghost')+'</div></article>'+(recovery.eligible?panel('Account security',('<p>'+ (recovery.verified?'A recovery email is verified.':'Add a verified email to reset your password.')+'</p>'+button(recovery.verified?'Change recovery email':'Add recovery email','recovery-enroll','','secondary'))):'')+'</aside></div></div>';
 }
 async function health(){
  if(!['patient','doctor'].includes(user?.role))return signin('Health record tools');
@@ -376,6 +394,7 @@ const crmIcon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
  menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
  search:'<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
  website:'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c4 4.5 4 12.5 0 17M12 3.5c-4 4.5-4 12.5 0 17"/>',
+ logout:'<path d="M11 20H5V4h6m-1 8h10m-4-4 4 4-4 4"/>',
  news:'<path d="M18 8a6 6 0 0 0-12 0c0 5-2 5-2 8h16c0-3-2-3-2-8m-8 11a2 2 0 0 0 4 0"/>',
  chevron:'<path d="m7 10 5 5 5-5"/>'
 }[name]||'')+'</svg>';
@@ -403,13 +422,13 @@ function cmsLayout(nav,content){
  '<a href="/" class="crm-top-button crm-site-link" title="View website" aria-label="View website">'+crmIcon('website')+'</a>'+
  '<button type="button" class="theme-switch crm-top-button" data-theme-toggle aria-label="Switch color theme" hidden></button>'+
  '<button type="button" class="crm-top-button" data-action="cms-news" aria-label="UniCare news" title="UniCare news">'+crmIcon('news')+'</button>'+
- '<details class="crm-account"><summary aria-label="Account options"><span class="crm-avatar" aria-hidden="true">'+esc(initials)+'</span><span class="crm-account-label"><b>'+esc(name)+'</b><small>Administrator</small></span>'+crmIcon('chevron')+'</summary><div class="crm-account-menu"><a href="/profile">My profile</a><a href="/" class="crm-site-alt">View website</a>'+button('Sign out','logout','','crm-account-signout')+'</div></details></div></header>'+
+ '<details class="crm-account"><summary aria-label="Account options"><span class="crm-avatar" aria-hidden="true">'+esc(initials)+'</span><span class="crm-account-label"><b>'+esc(name)+'</b><small>Administrator</small></span>'+crmIcon('chevron')+'</summary><div class="crm-account-menu"><a href="/profile">My profile</a><a href="/" class="crm-site-alt">View website</a>'+button('Sign out','logout','','crm-account-signout')+'</div></details><button type="button" class="crm-top-button" data-action="logout" aria-label="Sign out of UniCare" title="Sign out">'+crmIcon('logout')+'</button></div></header>'+
  '<aside class="cms-side" id="crm-side">'+nav+'</aside><div class="cms-work">'+content+'</div></div>';
 }
 
 async function render(keepPublicFallback=false){
  const [r,id]=route(),t=++token;navRender(r);
- const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,register,profile,health,bookings:bookingsPage,cms};
+ const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,'reset-password':resetPassword,register,profile,health,bookings:bookingsPage,cms};
  try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='cms'){initCrm(main);mountDashboard(main);}if(r==='home')animateInsights();if(r==='profile')mountAccountProfile(main);if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
  catch(e){if(t===token&&!keepPublicFallback)main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));}
 }
@@ -426,6 +445,21 @@ document.addEventListener('submit',async e=>{
  const btn=f.querySelector('button[type=submit],button:not([type])');if(btn)btn.disabled=true;
  const x=Object.fromEntries(new FormData(f));
  try{
+  if(formId==='recovery-reset-start'){
+   const result=await api('password-recovery',{action:'reset-start',alias:x.alias,email:x.email});
+   resetFlow={challenge:result.challenge,message:result.message,complete:false};await render();main.querySelector('#recovery-reset-finish input')?.focus();return;
+  }
+  if(formId==='recovery-reset-finish'){
+   if(x.password!==x.confirmPassword)throw Error('Enter the same new password in both fields.');
+   await api('password-recovery',{action:'reset-confirm',challenge:resetFlow.challenge,code:x.code,password:x.password});
+   user=null;resetFlow={challenge:'',message:'',complete:true};await render();return;
+  }
+  if(formId==='recovery-enroll-start'){
+   const result=await api('password-recovery',{action:'enroll-start',email:x.email,password:x.password});enrollmentChallenge=result.challenge;showEnrollment(true,result.message);return;
+  }
+  if(formId==='recovery-enroll-finish'){
+   await api('password-recovery',{action:'enroll-confirm',challenge:enrollmentChallenge,code:x.code});enrollmentChallenge='';modal.close();await render();notify('Recovery email verified.');return;
+  }
   if(formId==='cms-quick-search'){open('Go to a section',cmsSearch(x.query));modal.querySelector('input')?.focus();return;}
   if(formId==='calendar-week'){calendarDoctor=x.doctor;weekStart=x.day;return render();}
   if(formId==='calendar-update'){await api('calendar',{doctor:calendarDoctor,dates:new FormData(f).getAll('days'),time:x.time,action:x.action});await render();notify('Calendar refreshed. Booked slots were preserved.');return;}
@@ -436,7 +470,7 @@ document.addEventListener('submit',async e=>{
   if(formId==='home-search'){navigate('directory?q='+encodeURIComponent(x.q.trim()));return;}
   if(formId==='directory-filter'){search={...x,q:x.q.trim()};return await render();}
   if(formId==='blog-filter'){blogSearch=x;return await render();}
-  if(['login','register'].includes(formId)){user=(await api(formId,x)).user;navigate(user.role==='admin'?'cms':'profile');return;}
+  if(['login','register'].includes(formId)){user=(await api(formId,formId==='login'?{...x,remember:x.remember==='on'}:x)).user;navigate(user.role==='admin'?'cms':'profile');return;}
   if(formId==='insurance-quote'){quoteResult(await api('quote',x),$('quote-result'));return;}
   if(formId==='lookup'){const p=await api('lookup',x);$('lookup-result').innerHTML='<div class="notice-box"><strong>'+esc(p.name)+'</strong><p>'+esc(p.reference)+' · '+esc(p.company||'No company assigned')+' · '+esc(p.plan)+' · '+esc(p.status)+'</p><p>'+esc(p.note)+'</p></div>';return;}
   if(formId==='reserve'){if(x.plan!==booking?.plan)throw Error('Review the current coverage and price first.');const c=await api('reserve',{slot:booking.slot,key:booking.key,version:booking.version,member:x.member,plan:x.plan,acceptExtra:x.acceptExtra==='on'});notify('Demo appointment saved. Estimated total: '+money(c.patient));navigate('bookings');return;}
@@ -464,6 +498,7 @@ document.addEventListener('submit',async e=>{
     cmsEditor=cmsEditorKind=null;modal.close();await reload();notify('Saved to the database.');return await render();
   }
  }catch(e){
+  if(formId.startsWith('recovery-')){const error=f.querySelector('#recovery-error');if(error)error.textContent=e.message;return;}
   const area=formId==='lookup'?$('lookup-result'):formId==='insurance-quote'?$('quote-result'):null;
   const inline=f.closest('.crm-dialog')?.querySelector('.crm-dialog-notice');
   if(area)area.innerHTML=msg(e.message);else if(inline)inline.textContent=e.message;else notify(e.message);
@@ -482,7 +517,7 @@ document.addEventListener('click',async e=>{
   if(a==='clear'){search={};return render();}
   if(a==='choose-slot'){slotDialog(id,el.dataset.doctor,el.dataset.day,el.textContent);return;}
   if(a==='quote-booking'){await reviewQuote();return;}
-  if(a==='logout'){await api('logout',{});user=null;cmsEditor=cmsEditorKind=archivePending=null;resetCrmTables();navigate('home');return;}
+  if(a==='logout'){el.disabled=true;try{await api('logout',{});}finally{el.disabled=false;}user=null;cmsEditor=cmsEditorKind=archivePending=null;resetCrmTables();navigate('home');return;}
   if(a==='consent'){await api('consent',{allow:el.dataset.allow==='true'});notify('Sample consent updated.');return render();}
   if(a==='view-doc'){const d=await api('document?id='+encodeURIComponent(id));open(d.name,'<p>'+esc(d.content).replaceAll('\n','<br>')+'</p>');return;}
   if(a==='receipt'||a==='calendar-detail'){
@@ -503,6 +538,8 @@ document.addEventListener('click',async e=>{
    open(title,'<p>'+esc(d.answer||d.summary||d.content).replaceAll('\n','<br>')+'</p>'+chart+(d.method?msg(d.method):'')+(d.page?'<p class="hint">Source: '+esc(d.name)+' · page '+d.page+'</p>':''));
    return;
   }
+  if(a==='recovery-enroll'){enrollmentChallenge='';showEnrollment();return;}
+  if(a==='recovery-restart'){resetFlow={challenge:'',message:'',complete:false};await render();return;}
   if(a==='cms-menu'){
    if(matchMedia('(max-width: 740px)').matches){open('CMS sections',main.querySelector('.cms-side').innerHTML);return;}
    const shell=main.querySelector('.cms-shell');cmsCollapsed=shell.classList.toggle('cms-shell-compact');el.setAttribute('aria-expanded',String(!cmsCollapsed));return;
