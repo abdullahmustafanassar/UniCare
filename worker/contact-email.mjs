@@ -5,6 +5,9 @@ import {renderUniCareEmail} from './email-brand.mjs';
 const ORIGIN='https://www.unicareegy.com';
 const HOST=new URL(ORIGIN).hostname;
 const DESTINATION='info@unicareegy.com';
+// Do not send a mailbox notification from that same mailbox address. Visitors
+// still get their receipt from the configured customer-facing UniCare address.
+const INQUIRY_FROM='UniCare Website <enquiries@unicareegy.com>';
 const TURNSTILE_ACTION='unicare-contact';
 const TOPICS=new Set(['General enquiry','Website feedback','Partnership enquiry']);
 const MAX_BODY=12000;
@@ -123,7 +126,7 @@ export function createContactHandler({fetcher=globalThis.fetch,clock=Date.now}={
       const v=await proof.json();
       if(v.success!==true || v.hostname!==HOST || v.action!==TURNSTILE_ACTION)return json({error:'Verification expired or failed. Please try again.'},400);
       const idempotency='unicare-contact-'+createHash('sha256').update(verification).digest('hex');
-      const accepted=await postMail(env.RESEND_API_KEY,idempotency,{from:env.UNICARE_CONTACT_FROM,to:[DESTINATION],reply_to:d.email,
+      const accepted=await postMail(env.RESEND_API_KEY,idempotency,{from:INQUIRY_FROM,to:[DESTINATION],reply_to:d.email,
         subject:'New UniCare website enquiry',...contactEmailTemplate(d)});
       if(!accepted)return json({error:'Could not confirm that the mail service accepted this enquiry. Please try later.'},502);
       // The customer gets only a fixed transactional receipt, never visitor-controlled copy.
