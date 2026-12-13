@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {isIP} from 'node:net';
+import {renderUniCareEmail} from './email-brand.mjs';
 
 const ORIGIN='https://www.unicareegy.com';
 const HOST=new URL(ORIGIN).hostname;
@@ -40,8 +41,16 @@ export function contactEmailTemplate(d) {
   const text=['UniCare Egypt','New general website enquiry','',...rows.map(([k,v])=>k+': '+v),
     '',d.message,'','Sent from the UniCare general contact page. Do not use this inbox for medical records or emergencies.'].join('\n');
   const trs=rows.map(([k,v])=>'<tr><th scope="row" align="left" style="padding:10px 12px;border-bottom:1px solid #cee5f4;color:#315c77;font-size:13px">'+html(k)+'</th><td style="padding:10px 12px;border-bottom:1px solid #cee5f4;overflow-wrap:anywhere">'+html(v)+'</td></tr>').join('');
-  const formatted='<!doctype html><html lang="en"><body style="margin:0;background:#f3faff;color:#102b46;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;background:white"><tr><td style="background:#102b46;color:white;padding:24px 28px"><strong style="font-size:24px">UniCare Egypt</strong><p style="color:#a9dcfa;margin:8px 0 0">Find care. Know your coverage.</p></td></tr><tr><td style="padding:28px"><h1 style="font-size:25px;margin:0 0 13px">New general website enquiry</h1><p style="line-height:1.5">A visitor sent this message from UniCare’s general contact form. Reply directly to respond.</p><table width="100%" cellpadding="0" cellspacing="0" style="background:#f3faff;border-collapse:collapse">'+trs+'</table><h2 style="font-size:17px;margin:24px 0 8px">Message</h2><p style="line-height:1.6;overflow-wrap:anywhere">'+html(d.message).replace(/\r?\n/g,'<br>')+'</p></td></tr><tr><td style="background:#d9effc;color:#102b46;padding:16px 28px;font-size:13px">General correspondence only. Do not use email for medical records or emergencies.</td></tr></table></td></tr></table></body></html>';
-  return {text,html:formatted};
+  const body='<p style="margin:0 0 15px;line-height:1.6;color:#315c77">Reply directly to this email to contact the visitor.</p><table width="100%" cellpadding="0" cellspacing="0" style="background:#eff8fe;border-collapse:collapse">'+trs+'</table><h2 style="font-size:17px;margin:22px 0 8px">Message</h2><p style="line-height:1.6;overflow-wrap:anywhere;margin:0 0 18px">'+html(d.message).replace(/\r?\n/g,'<br>')+'</p><p style="font-size:12px;line-height:1.5;color:#526c81">General correspondence only. Do not use email for medical records or emergencies.</p>';
+  return {text,html:renderUniCareEmail({eyebrow:'Website enquiries',title:'New website enquiry',preview:'A visitor contacted UniCare Egypt through the website.',body})};
+}
+
+export function customerConfirmationTemplate(){
+  const title='We received your enquiry';
+  const thanks='Thank you for contacting UniCare Egypt. Our team will review your enquiry and reply if a response is needed.';
+  const note='This automatic message confirms receipt only. It is not an appointment confirmation, medical advice, or an emergency service.';
+  const body='<p style="margin:0 0 18px;color:#315c77;line-height:1.65">'+thanks+'</p><p style="margin:0 0 18px;padding:13px;border:1px solid #d7e8f2;background:#eff8fe;color:#315c77;font-size:13px;line-height:1.55">'+note+'</p><p style="margin:0;color:#526c81;font-size:12px;line-height:1.55">If you did not submit an enquiry, you can ignore this email.</p>';
+  return {text:['UniCare Egypt',title,'',thanks,'',note,'','If you did not submit an enquiry, you can ignore this email.'].join('\n'),html:renderUniCareEmail({eyebrow:'Enquiry confirmation',title,preview:'UniCare Egypt received your website enquiry.',body})};
 }
 
 async function readJson(req) {
@@ -61,25 +70,33 @@ async function readJson(req) {
   } catch {return {};}
 }
 
-function rateLimiter() {
+function rateLimiter(max=6,window=WINDOW_MS) {
   const limits=new Map();
-  return (req,now,platform)=>{
-    // Vercel overwrites X-Forwarded-For at the edge. Else share a conservative bucket.
-    const address=platform?(req.headers.get('x-forwarded-for')??'').split(',')[0].trim():'';
-    const scoped=isIP(address)?createHash('sha256').update(address).digest('base64url'):'shared';
+  return (identifier,now)=>{
+    const scoped=identifier?createHash('sha256').update(identifier).digest('base64url'):'shared';
     if(limits.size>=MAX_BUCKETS){for(const [key,v] of limits)if(v.until<=now)limits.delete(key);}
     let row=limits.get(scoped);
     if(!row || row.until<=now) {
-      if(limits.size>=MAX_BUCKETS&&!limits.has(scoped))return 60;
-      limits.set(scoped,row={until:now+WINDOW_MS,count:0});
+      if(limits.size>=MAX_BUCKETS&&!limits.has(scoped))return Math.ceil(window/1000);
+      limits.set(scoped,row={until:now+window,count:0});
     }
-    if(++row.count>6)return Math.max(1,Math.ceil((row.until-now)/1000));
+    if(++row.count>max)return Math.max(1,Math.ceil((row.until-now)/1000));
     return 0;
   };
 }
 
 export function createContactHandler({fetcher=globalThis.fetch,clock=Date.now}={}) {
-  const retryAfter=rateLimiter();
+  const retryAfter=rateLimiter(),receiptLimit=rateLimiter(3,15*WINDOW_MS);
+  const postMail=async (apiKey,key,message,timeout=9000)=>{
+    try {
+      const email=await fetcher('https://api.resend.com/emails',{method:'POST',headers:{
+        Authorization:'Bearer '+apiKey,'Content-Type':'application/json','Idempotency-Key':key
+      },body:JSON.stringify(message),signal:AbortSignal.timeout(timeout)});
+      if(!email.ok)return false;
+      const data=await email.json();
+      return typeof data.id==='string'&&Boolean(data.id);
+    } catch { return false; }
+  };
   return async function contactHandler(req,env=process.env){
     const origin=new URL(req.url).origin;
     const ready=contactReady(env,origin);
@@ -88,7 +105,9 @@ export function createContactHandler({fetcher=globalThis.fetch,clock=Date.now}={
     if(origin!==ORIGIN || req.headers.get('origin')!==ORIGIN)return json({error:'Open the official UniCare contact page to send a message.'},403);
     if(!ready)return json({error:'Online enquiries are not enabled yet.'},503);
     if(!/^application\/json\s*(?:;|$)/i.test(req.headers.get('content-type')??''))return json({error:'Unsupported request.'},415);
-    const max=retryAfter(req,clock(),env.VERCEL==='1');
+    // Vercel overwrites X-Forwarded-For at the edge. Share a conservative bucket otherwise.
+    const ip=env.VERCEL==='1'?(req.headers.get('x-forwarded-for')??'').split(',')[0].trim():'';
+    const now=clock(),max=retryAfter(isIP(ip)?ip:null,now);
     if(max)return json({error:'Too many attempts. Please wait a minute and try again.'},429,{'retry-after':String(max)});
     const {body,large}=await readJson(req);
     if(large)return json({error:'Message is too long.'},413);
@@ -103,15 +122,16 @@ export function createContactHandler({fetcher=globalThis.fetch,clock=Date.now}={
       if(!proof.ok)return json({error:'Verification is temporarily unavailable.'},502);
       const v=await proof.json();
       if(v.success!==true || v.hostname!==HOST || v.action!==TURNSTILE_ACTION)return json({error:'Verification expired or failed. Please try again.'},400);
-      const email=await fetcher('https://api.resend.com/emails',{method:'POST',headers:{
-        Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json',
-        'Idempotency-Key':'unicare-contact-'+createHash('sha256').update(verification).digest('hex'),
-      },body:JSON.stringify({from:env.UNICARE_CONTACT_FROM,to:[DESTINATION],reply_to:d.email,
-        subject:'New UniCare website enquiry',...contactEmailTemplate(d)}),signal:AbortSignal.timeout(9000)});
-      if(!email.ok)return json({error:'The mail service could not accept this enquiry. Please try later.'},502);
-      const accepted=await email.json();
-      if(typeof accepted.id!=='string' || !accepted.id)return json({error:'The mail service did not confirm acceptance.'},502);
-      return json({accepted:true},202);
+      const idempotency='unicare-contact-'+createHash('sha256').update(verification).digest('hex');
+      const accepted=await postMail(env.RESEND_API_KEY,idempotency,{from:env.UNICARE_CONTACT_FROM,to:[DESTINATION],reply_to:d.email,
+        subject:'New UniCare website enquiry',...contactEmailTemplate(d)});
+      if(!accepted)return json({error:'Could not confirm that the mail service accepted this enquiry. Please try later.'},502);
+      // The customer gets only a fixed transactional receipt, never visitor-controlled copy.
+      // An unsuccessful receipt must not cause visitors to retransmit the original enquiry.
+      const confirmationAccepted=!receiptLimit(d.email.toLowerCase(),now)&&await postMail(env.RESEND_API_KEY,idempotency+'-confirmation',{
+        from:env.UNICARE_CONTACT_FROM,to:[d.email],reply_to:DESTINATION,subject:'UniCare received your enquiry',...customerConfirmationTemplate()
+      },4500);
+      return json({accepted:true,confirmationAccepted},202);
     }catch{
       // Do not log form fields, verification tokens or provider payloads.
       return json({error:'Could not confirm acceptance. Please try again later.'},502);

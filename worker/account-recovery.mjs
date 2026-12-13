@@ -1,3 +1,4 @@
+import {renderUniCareEmail} from './email-brand.mjs';
 const recoveryOrigin='https://www.unicareegy.com';
 const recoveryFrom='UniCare <info@unicareegy.com>';
 const recoveryExpiry=10*60_000, recoveryWindow=15*60_000, recoveryAttempts=5;
@@ -30,7 +31,8 @@ export function recoveryEmailTemplate(purpose,code){
  const enrollment=purpose==='enroll',action=enrollment?'Verify your recovery email':'Reset your UniCare password';
  const first=enrollment?'Confirm this email can be used to recover your UniCare account.':'Enter this code on the UniCare password reset page.';
  const text=['UniCare Egypt',action,first,'',code,'','The code expires in 10 minutes and can be used once. Do not share it with anyone.','If you didn’t request this, you can ignore this email.'].join('\n');
- const html='<!doctype html><html lang="en"><body style="margin:0;background:#eff8fe;color:#102b46;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 14px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:white;border-radius:16px;overflow:hidden"><tr><td style="background:#102b46;padding:23px 30px;color:#a9dcfa"><strong style="color:white;font-size:23px">UniCare Egypt</strong><p style="margin:7px 0 0;font-size:13px;letter-spacing:1px">ACCOUNT SECURITY</p></td></tr><tr><td style="padding:30px"><h1 style="margin:0 0 11px;font-size:26px;color:#102b46">'+action+'</h1><p style="margin:0;color:#315c77;line-height:1.6">'+first+'</p><p style="margin:24px 0;background:#e2f4ff;padding:18px;text-align:center;font-family:monospace;font-size:27px;font-weight:bold;letter-spacing:4px;color:#102b46">'+code+'</p><p style="line-height:1.6;color:#315c77">The code expires in <strong>10 minutes</strong> and can only be used once. Do not share it with anyone.</p></td></tr><tr><td style="padding:19px 30px;background:#d9effc;font-size:13px;color:#102b46">If you didn’t request this, you can ignore this email.</td></tr></table></td></tr></table></body></html>';
+ const body='<p style="margin:0;color:#315c77;line-height:1.6">'+first+'</p><p style="margin:24px 0;background:#e2f4ff;padding:16px 10px;text-align:center;font-family:monospace;font-size:25px;font-weight:bold;letter-spacing:3px;color:#102b46">'+code+'</p><p style="line-height:1.6;color:#315c77">The code expires in <strong>10 minutes</strong> and can only be used once. Do not share it with anyone.</p><p style="font-size:13px;line-height:1.5;color:#526c81">If you didn’t request this, you can ignore this email.</p>';
+ const html=renderUniCareEmail({eyebrow:'Account security',title:action,preview:'Your UniCare verification code is ready.',body});
  return {subject:action,text,html};
 }
 

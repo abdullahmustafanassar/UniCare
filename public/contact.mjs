@@ -26,7 +26,7 @@ export function enquiryMarkup(){
    '<label class="field"><span>Topic</span><select name="topic" required><option value="">Choose a topic</option>'+TOPICS.map(t=>'<option>'+t+'</option>').join('')+'</select></label>'+
    '<label class="field uc-contact-message"><span>Message</span><textarea name="message" required minlength="10" maxlength="1600" rows="5" aria-describedby="enquiry-warning"></textarea></label>'+
    '<label class="uc-contact-trap" aria-hidden="true">Leave empty<input name="website" tabindex="-1" autocomplete="off"></label>'+
-   '<label class="uc-contact-consent"><input type="checkbox" name="consent" required><span>You may use my reply email to respond to this enquiry. I have not included any sensitive information.</span></label>'+
+   '<label class="uc-contact-consent"><input type="checkbox" name="consent" required><span>You may use my email to confirm and respond to this enquiry. I have not included any sensitive information.</span></label>'+
    '<div class="uc-contact-verification" data-verification></div>'+
    '<button type="submit" class="btn" disabled>Send enquiry</button></div></fieldset></form></section>'+
    '<aside class="panel uc-contact-aside" aria-labelledby="enquiry-help"><p class="eyebrow">General correspondence</p><h2 id="enquiry-help">Before you write</h2>'+
@@ -56,7 +56,8 @@ export function setupEnquiry(form){
       const payload=await r.json().catch(()=>({}));
       if(r.status!==202||payload.accepted!==true)throw new Error(payload.error||'Could not confirm acceptance. Please try again later.');
       form.reset();
-      set('The mail service accepted your enquiry. Inbox delivery has not been independently confirmed.');
+      set(payload.confirmationAccepted===true?'Your enquiry was accepted. Look for a confirmation email in your inbox.'
+        :'Your enquiry was accepted, but a confirmation email could not be sent. You do not need to resubmit.');
     }catch(e){set(e.message||'Could not confirm acceptance. Please try again later.');}
     finally{pending=false;token='';update();if(form.isConnected&&widget!==undefined)api?.reset(widget);}
   });

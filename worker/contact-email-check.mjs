@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {contactReady,createContactHandler,contactEmailTemplate} from './contact-email.mjs';
+import {contactReady,createContactHandler,contactEmailTemplate,customerConfirmationTemplate} from './contact-email.mjs';
 import {handle} from '../api/unicare.mjs';
 
 const origin='https://www.unicareegy.com';
@@ -43,20 +43,48 @@ assert.equal(calls.length,2);
 verification={...verification,action:'unicare-contact'};
 const res=await handler(requested(),env);
 assert.equal(res.status,202);
-assert.deepEqual(await res.json(),{accepted:true});
-const message=JSON.parse(calls.at(-1).options.body);
+assert.deepEqual(await res.json(),{accepted:true,confirmationAccepted:true});
+const message=JSON.parse(calls.at(-2).options.body);
+const confirmation=JSON.parse(calls.at(-1).options.body);
+assert.deepEqual(confirmation.to,[safe.email]);
+assert.equal(confirmation.reply_to,'info@unicareegy.com');
+assert.match(confirmation.html,/We received your enquiry/);
+assert.doesNotMatch(confirmation.html,/fictional partnerships|visitor@example\.test|script/);
+assert.doesNotMatch(confirmation.text,/fictional partnerships|visitor@example\.test/);
+assert.equal(calls.at(-1).options.headers['Idempotency-Key'],calls.at(-2).options.headers['Idempotency-Key']+'-confirmation');
 assert.deepEqual(message.to,['info@unicareegy.com']);
 assert.equal(message.reply_to,'visitor@example.test');
 assert.match(message.html,/&lt;script&gt;person&lt;\/script&gt;/);
 assert.doesNotMatch(message.html,/<script>/);
 assert.ok(message.text.includes('fictional partnerships'));
-assert.match(calls.at(-1).options.headers['Idempotency-Key'],/^unicare-contact-[0-9a-f]{64}$/);
+assert.match(calls.at(-2).options.headers['Idempotency-Key'],/^unicare-contact-[0-9a-f]{64}$/);
 sendStatus=500;
 assert.equal((await handler(requested(),env)).status,502);
 sendStatus=200;receipt={};
 assert.equal((await handler(requested(),env)).status,502);
 assert.equal((await handler(requested(),env)).status,429);
 assert.deepEqual(await (await handle(new Request(origin+path))).json(),{enabled:false});
+
+const receiptCalls=[];
+const failure=createContactHandler({clock:()=>1,fetcher:async(url,options)=>{
+ if(url.includes('siteverify'))return Response.json(verification);
+ const {to}=JSON.parse(options.body);
+ receiptCalls.push(to[0]);
+ return to[0]===safe.email?Response.json({error:'test reject'},{status:500}):Response.json({id:'test-accepted'});
+}});
+for(let i=0;i<4;i++){
+ const r=await failure(requested({...safe,token:'unique-'+i},{ip:'192.0.2.'+(60+i)}),env);
+ assert.equal(r.status,202);
+ assert.deepEqual(await r.json(),{accepted:true,confirmationAccepted:false});
+}
+assert.equal(receiptCalls.filter(x=>x===safe.email).length,3);
+assert.equal(receiptCalls.filter(x=>x==='info@unicareegy.com').length,4);
+for(const tmpl of [contactEmailTemplate(safe),customerConfirmationTemplate()]){
+ assert.match(tmpl.html,/logo-on-navy\.png/);
+ assert.match(tmpl.html,/unicare-email-banner-art\.png/);
+ assert.match(tmpl.html,/unicare-email-social\.png/);
+ assert.match(tmpl.html,/© \d{4} UniCare Egypt/);
+}
 
 // The contact markup and scripts should not allow file attachments or request an ID.
 const client=readFileSync('public/contact.mjs','utf8');
