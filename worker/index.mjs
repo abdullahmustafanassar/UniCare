@@ -19,6 +19,47 @@ const safeUser=a=>({id:a.id,username:a.username,role:a.role,display:a.display,lo
 const cookie=r=>r.headers.get('cookie')?.match(/(?:^|; )uc_session=([A-Za-z0-9-]{36})(?:;|$)/)?.[1];
 async function auth(db,r){const x=cookie(r);if(!x)return null;return db.prepare('SELECT a.* FROM accounts a JOIN sessions s ON s.account_id=a.id WHERE s.token=? AND s.expires>? AND a.active=1').bind(await tokenKey(x),Date.now()).first()}
 const audit=(db,a,event,subject)=>db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').bind(uid(),a.id,event,subject,new Date().toISOString()).run();
+const bulkKinds=new Set(['article','social','doctor','facility']);
+async function archiveCmsSelection(db,actor,session,b){
+ if(!b||!bulkKinds.has(b.kind)||b.action!=='archive')bad('Bulk archive is available only for articles, social links, doctors and facilities.');
+ const {kind,ids}=b;
+ if(!Array.isArray(ids)||ids.length<1||ids.length>50||ids.some(id=>typeof id!=='string'||!key(id))||new Set(ids).size!==ids.length)bad('Select 1–50 distinct row IDs.');
+ const selection=JSON.stringify(ids),active="json_extract(data,'$.active')=1";
+ // The same predicate is checked in a write transaction and on the UPDATE itself.
+ // Keep provider references, booking/claim snapshots, documents, and audit history intact.
+ const blocked=kind==='facility'?`
+  EXISTS(SELECT 1 FROM records d WHERE d.kind='doctor' AND json_extract(d.data,'$.active')=1 AND json_extract(d.data,'$.facility')=t.id)
+  OR EXISTS(SELECT 1 FROM records m JOIN accounts a ON a.id=m.id WHERE m.kind='manager' AND a.active=1 AND a.role='facility' AND json_extract(m.data,'$.facility')=t.id)
+  OR EXISTS(SELECT 1 FROM bookings b LEFT JOIN slots s ON s.id=b.slot LEFT JOIN records d ON d.kind='doctor' AND d.id=s.doctor
+   WHERE (b.state='Confirmed' OR json_extract(b.data,'$.claim')='Submitted')
+   AND (json_extract(b.data,'$.facility')=t.id OR json_extract(d.data,'$.facility')=t.id))`:kind==='doctor'?`
+  EXISTS(SELECT 1 FROM bookings b LEFT JOIN slots s ON s.id=b.slot WHERE (b.state='Confirmed' OR json_extract(b.data,'$.claim')='Submitted')
+   AND (json_extract(b.data,'$.doctor')=t.id OR s.doctor=t.id))`:'0';
+ const verdict=`WITH picked AS (SELECT value AS id FROM json_each(?)), target AS (
+  SELECT r.id,r.data FROM picked p JOIN records r ON r.kind=? AND r.id=p.id
+ ) SELECT CASE
+  WHEN NOT EXISTS(SELECT 1 FROM accounts a JOIN sessions s ON s.account_id=a.id
+                  WHERE a.id=? AND a.role='admin' AND a.active=1 AND s.token=? AND s.expires>?) THEN 'unauthorized'
+  WHEN (SELECT count(*) FROM target)<>(SELECT count(*) FROM picked) THEN 'missing'
+  WHEN EXISTS(SELECT 1 FROM target t WHERE json_extract(t.data,'$.active')=1 AND (${blocked})) THEN 'blocked'
+  ELSE 'ok' END AS result`;
+ const args=[selection,kind,actor.id,session,Date.now()];
+ const selectedActive=`kind=? AND id IN (SELECT value FROM json_each(?)) AND ${active}`;
+ const [preflight,,update]=await db.batch([
+  db.prepare(verdict).bind(...args),
+  db.prepare(`INSERT INTO audit SELECT ?,?,?,?,? WHERE (${verdict})='ok'
+   AND EXISTS(SELECT 1 FROM records WHERE ${selectedActive})`)
+    .bind(uid(),actor.id,'archived '+kind+' selection',selection,new Date().toISOString(),...args,kind,selection),
+  db.prepare(`UPDATE records SET data=json_set(data,'$.active',json('false'))
+   WHERE ${selectedActive} AND (${verdict})='ok'`).bind(kind,selection,...args)
+ ]);
+ const result=preflight.results[0]?.result;
+ if(result==='unauthorized')bad('Admin session expired. Sign in again.',401);
+ if(result==='missing')bad('One or more selected records no longer exist. Refresh and try again.',404);
+ if(result==='blocked')bad(kind==='facility'?'Cannot archive selection: one or more facilities have active doctors, active managers, or open reservations or claims.':'Cannot archive selection: one or more doctors have open reservations or claims.',409);
+ if(result!=='ok')throw Error('Bulk archive preflight did not return a result.');
+ return json({ok:true,archived:Number(update.meta.changes)});
+}
 const template={report:'UNICARE FICTIONAL DEMO REPORT\nSample visit entry. No patient information.\n',lab:'UNICARE FICTIONAL DEMO LAB\nSample values: 13.1 and 13.6 g/dL. Not clinical data.\n',credential:'UNICARE FICTIONAL DEMO CREDENTIAL\nSample doctor document. No real credentials.\n'};
 const accounts=[
  ['demo-admin','admin','UniCare Demo Admin'],
@@ -443,7 +484,16 @@ export default {async fetch(req,env){
    const prior=await db.prepare('SELECT role FROM accounts WHERE id=?').bind(b.username).first();
    if(prior)bad('Choose an unused organization account alias.',409);
    const password=uid()+uid(),salt=uid(),digest=await hash(password,salt);
-   await db.batch([db.prepare("INSERT INTO accounts(id,username,role,display,salt,secret) VALUES (?,?,'facility',?,?,?)").bind(b.username,b.username,'Demo facility manager',salt,digest),db.prepare("INSERT INTO records VALUES ('manager',?,?)").bind(b.username,JSON.stringify({facility:f.id}))]);
+   const [created]=await db.batch([
+    db.prepare(`INSERT INTO accounts(id,username,role,display,salt,secret)
+      SELECT ?,?,'facility',?,?,? WHERE EXISTS(
+       SELECT 1 FROM records WHERE kind='facility' AND id=? AND json_extract(data,'$.active')=1
+      )`).bind(b.username,b.username,'Demo facility manager',salt,digest,f.id),
+    db.prepare(`INSERT INTO records SELECT 'manager',?,? WHERE EXISTS(
+      SELECT 1 FROM records WHERE kind='facility' AND id=? AND json_extract(data,'$.active')=1
+     )`).bind(b.username,JSON.stringify({facility:f.id}),f.id)
+   ]);
+   if(!created.meta.changes)bad('Facility is no longer listed. Refresh and try again.',409);
    await audit(db,a,'created facility manager',f.id);return json({password},201);
   }
   if(path==='/api/facility-settings'){
@@ -620,6 +670,11 @@ export default {async fetch(req,env){
    if(![...masters,'contact'].includes(kind))bad('Invalid CMS category.');
    return json({rows:await list(db,kind)});
   }
+  if(path==='/api/cms/bulk'&&m==='POST'){
+   require('admin');
+   if(req.headers.get('origin')!==u.origin)bad('A same-origin request is required.',403);
+   return await archiveCmsSelection(db,a,await tokenKey(cookie(req)),await body());
+  }
   if(path==='/api/cms'&&m==='POST'){
    require('admin');const b=await body(),kind=b.kind,id=clean(b.id,64);if(!key(id))bad('Use an alphanumeric or hyphenated ID.');
    if(kind==='account'){if(id===a.id)bad('You cannot change your own admin account here.');const n=await db.prepare("UPDATE accounts SET active=? WHERE id=? AND role<>'admin'").bind(b.active?1:0,id).run();if(!n.meta.changes)bad('No editable account with that ID.',404);await audit(db,a,'changed demo account status',id);return json({ok:true,id});}
@@ -637,7 +692,14 @@ export default {async fetch(req,env){
    else if(kind==='social'){const name=clean(src.network,30),url=src.url?socialUrl(name,clean(src.url,350)):null;if(!Object.hasOwn(SOCIAL_HOSTS,name)||(!url&&b.active))bad('Enter the HTTPS URL of the official profile on the selected platform.');data={name,network:name,url:url??''};}
    else data={title:clean(src.title,120),body:clean(src.body,2500)};
    if(!['name','display','title'].some(k=>data[k]))bad('A name or title is required.');
-   await save(db,kind,id,{...data,active:b.active===true});await audit(db,a,'saved '+kind,id);return json({ok:true,id});
+   if(kind==='doctor'&&b.active===true){
+    // Prevent a concurrent facility archive from creating an active orphan doctor.
+    const result=await db.prepare(`INSERT INTO records(kind,id,data) SELECT 'doctor',?,? WHERE EXISTS(
+      SELECT 1 FROM records WHERE kind='facility' AND id=? AND json_extract(data,'$.active')=1
+     ) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`).bind(id,JSON.stringify({...data,active:true}),data.facility).run();
+    if(!result.meta.changes)bad('Choose an active facility for an active doctor.',409);
+   }else await save(db,kind,id,{...data,active:b.active===true});
+   await audit(db,a,'saved '+kind,id);return json({ok:true,id});
   }
   return json({error:'Not found.'},404);
  }catch(e){if(!e.code)console.error('UniCare request failed',e?.stack??e?.message);return json({error:e.code?e.message:'The demo database request failed.'},e.code??500);}

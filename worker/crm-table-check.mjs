@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {tableResults} from '../public/crm-table.mjs';
+const a={id:'a',cells:['Café diagnostic','Clinic',10]},b={id:'b',cells:['Urban care','Hospital',2]},c={id:'c',cells:['Café service','Hospital',7]},rows=[a,b,c];
+assert.deepEqual(tableResults(rows,{q:'CAFE  hospital'}),[c]);
+assert.deepEqual(tableResults(rows,{q:'clinic',column:0}),[a]);
+assert.deepEqual(tableResults(rows,{column:2,direction:1}),[b,c,a]);
+assert.deepEqual(tableResults(rows,{column:2,direction:-1}),[a,c,b]);
+assert.deepEqual(tableResults(rows,{q:'no matching row'}),[]);
+assert.deepEqual(rows,[a,b,c]);
+console.log('CRM filtering, numeric sorting, and non-mutating table data passed.');

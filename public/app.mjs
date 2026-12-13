@@ -1,5 +1,6 @@
 import {enquiryMarkup,setupEnquiry} from './contact.mjs';
 import {regions,specs} from './engine.mjs';
+import {crmTable,mountCrmTables,resetCrmTables} from './crm-table.mjs';
 const $=s=>document.getElementById(s), main=$('content'), modal=$('dialog');
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nav=[['home','Home'],['about','About Us'],['hospitals','Hospitals'],['clinics','Clinics'],['insurance','Medical Insurance'],['blog','Medical Blog'],['contact','Contact Us']];
@@ -20,13 +21,30 @@ const panel=(title,body)=>'<article class="panel"><h3>'+esc(title)+'</h3>'+body+
 const img=(src,alt,extra='')=>'<img src="'+esc(src)+'" alt="'+esc(alt)+'" '+extra+'>';
 const money=v=>new Intl.NumberFormat('en-EG',{style:'currency',currency:'EGP',minimumFractionDigits:0,maximumFractionDigits:2}).format(Number(v)||0);
 const dateText=d=>new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));
-let db={facilities:[],doctors:[],insurers:[],pages:[],articles:[]},user=null,search={q:new URLSearchParams(location.search).get('q')?.slice(0,60)??''},blogSearch={},cmsKind='facility',cmsEditor=null,token=0,booking=null;
+let db={facilities:[],doctors:[],insurers:[],pages:[],articles:[]},user=null,search={q:new URLSearchParams(location.search).get('q')?.slice(0,60)??''},blogSearch={},cmsKind='facility',cmsEditor=null,cmsEditorKind=null,archivePending=null,token=0,booking=null;
 const route=()=>{const hash=location.hash.slice(1);const raw=((location.pathname==='/'&&hash&&hash!=='content')?hash:location.pathname.replace(/^\//,'')).split('/');return [raw[0]==='index.html'?'home':raw[0]||'home',raw[1]||'']};
 async function api(path,body){const response=await fetch('/api/'+path,body===undefined?{cache:'no-store'}:{method:'POST',body:body instanceof FormData?body:JSON.stringify(body),headers:body instanceof FormData?{}:{'content-type':'application/json'},cache:'no-store'});
  const data=await response.json().catch(()=>({error:'Could not read the server response.'}));if(!response.ok)throw Error(data.error||'Request failed.');return data;}
 const reload=async()=>{db=await api('catalog')};
 function notify(s){$('notice').textContent=s;setTimeout(()=>{if($('notice').textContent===s)$('notice').textContent=''},4200)}
-function open(title,body){modal.innerHTML='<div class="head-row"><h2 id="dialog-title">'+esc(title)+'</h2>'+button('Close','close','','ghost')+'</div>'+body;if(!modal.open)modal.showModal();}
+function open(title,body,wide=false){
+ modal.classList.toggle('crm-dialog',wide);
+ modal.innerHTML='<div class="head-row"><h2 id="dialog-title">'+esc(title)+'</h2>'+button('Close','close','','ghost')+'</div>'+(wide?'<div class="crm-dialog-notice" aria-live="polite"></div>':'')+body;
+ initCrm(modal);
+ if(!modal.open)modal.showModal();
+}
+function initCrm(root){
+ mountCrmTables(root,{onError:notify,onArchive:(kind,ids,skipped,clear)=>{
+  if(ids.length>50){notify('Select at most 50 records to archive at a time.');return;}
+  archivePending={kind,ids,clear};
+  open('Archive selected records','<p>Archive '+ids.length+' '+(ids.length===1?'record':'records')+'? They will no longer be active, but their saved information and history will remain.</p>'+(skipped?'<p>'+skipped+' already inactive '+(skipped===1?'record will':'records will')+' stay unchanged.</p>':'')+'<form class="actions" id="cms-bulk-confirm"><button type="submit" class="btn">Confirm archive</button>'+button('Cancel','close','','secondary')+'</form>',true);
+ }});
+}
+function openCrmEditor(kind,record){
+ cmsEditor=record;cmsEditorKind=kind;
+ open(record?'Edit '+(record.display||record.name||record.title||record.username||record.id):'New record',editor(kind,record),true);
+ modal.querySelector('input:not([type=hidden]):not([readonly]), textarea, select')?.focus();
+}
 function navRender(name){
  $('nav').classList.remove('is-open');$('nav').innerHTML=nav.map(([r,n])=>'<a href="'+pagePath(r)+'"'+(name===r?' aria-current="page"':'')+'>'+esc(n)+'</a>').join('');
  $('account').innerHTML='<div class="actions">'+button('Menu','menu','aria-controls="nav" aria-expanded="false"','ghost menu-btn')+(user?link(user.role==='admin'?'Admin CMS':'My account',user.role==='admin'?'cms':'profile','ghost'):link('Sign in','login','ghost'))+'</div>';
@@ -123,7 +141,9 @@ function dataTable(headings,rows,label){
 function documentTable(detail,admin){
  const cats={report:'Visit report',lab:'Lab result',credential:'Professional credential'};
  if(!detail.documents.length)return msg('No sample documents on file.');
- const heads=['Document','Category','Added','Format'];if(!admin)heads.push('Action');
+ const heads=['Document','Category','Added','Format'];
+ if(admin)return crmTable('documents-'+(cmsEditor?.id||'profile'),{label:'Document metadata',headers:heads,rows:detail.documents.map(d=>({id:d.id,cells:[d.name,cats[d.template]||'Sample document',d.created.slice(0,10),'Sample text']}))});
+ heads.push('Action');
  return dataTable(heads,detail.documents.map(d=>{
   const cells=[esc(d.name),esc(cats[d.template]||'Sample document'),esc(d.created.slice(0,10)),'Sample text'];
   if(!admin)cells.push(button('View sample document','view-doc','data-id="'+esc(d.id)+'"','ghost'));
@@ -177,7 +197,10 @@ async function calendarPanel(doctors){
  const days=Array.from({length:7},(_,i)=>addDays(weekStart,i));
  const grid=days.map(day=>'<section class="calendar-day"><label><input type="checkbox" name="days" value="'+day+'"> '+esc(dateText(day))+'</label>'+slots.filter(s=>s.date===day).map(s=>'<div class="calendar-slot">'+esc(s.time)+' <strong>'+esc(s.state)+'</strong>'+(s.reservation?button('Appointment','calendar-detail','data-id="'+esc(s.reservation)+'"','ghost'):'')+'</div>').join('')+'</section>').join('');
  const choices=doctors.map(d=>opt(d.id,d.display+' · '+(db.facilities.find(f=>f.id===d.facility)?.name||'Unlisted facility'),calendarDoctor)).join('');
- return '<section class="panel"><h2>Availability calendar</h2><p>Africa/Cairo · Available times can be reserved. Blocked times stay private. Booked times open the appointment.</p><form id="calendar-week" class="filter-compact">'+field('Doctor and facility',sel('doctor',choices))+field('Week starting',inp('day',weekStart,'type="date" required'))+'<button class="btn">Show week</button></form><form id="calendar-update"><div class="week-grid">'+grid+'</div><div class="filter-compact">'+field('Time in Cairo',inp('time','10:30','type="time" required'))+field('Selected dates',sel('action',opt('open','Open time')+opt('block','Block time')))+'<button class="btn">Apply to selected dates</button></div></form></section>';
+ const slotTable=user.role==='admin'?crmTable('calendar-'+calendarDoctor,{label:'Availability slots',headers:['Date','Time (Cairo)','Status'],rows:slots.map(s=>({
+  id:s.id,cells:[s.date,s.time,s.state],actions:s.reservation?button('Appointment','calendar-detail','data-id="'+esc(s.reservation)+'"','ghost'):button('Edit slot','cms-edit-slot','data-date="'+esc(s.date)+'" data-time="'+esc(s.time)+'" data-doctor="'+esc(calendarDoctor)+'" data-state="'+esc(s.state)+'"','secondary')
+ }))}):'';
+ return '<section class="panel"><h2>Availability calendar</h2><p>Africa/Cairo · Available times can be reserved. Blocked times stay private. Booked times open the appointment.</p><form id="calendar-week" class="filter-compact">'+field('Doctor and facility',sel('doctor',choices))+field('Week starting',inp('day',weekStart,'type="date" required'))+'<button class="btn">Show week</button></form><form id="calendar-update"><div class="week-grid">'+grid+'</div><div class="filter-compact">'+field('Time in Cairo',inp('time','10:30','type="time" required'))+field('Selected dates',sel('action',opt('open','Open time')+opt('block','Block time')))+'<button class="btn">Apply to selected dates</button></div></form></section>'+slotTable;
 }
 async function managerSettings(){
  const f=await api('facility-settings');
@@ -199,7 +222,11 @@ async function reservationsPanel(){
  const filter='<form id="booking-filter" class="filter-compact">'+controls+field('Visit date',inp('date',bookingFilters.date,'type="date"'))+'<button class="btn">Apply filters</button></form>';
  const cards=filtered.map(b=>panel(b.doctorName,'<p>'+esc(b.facilityName)+' · '+esc(b.date)+' · '+esc(b.time)+' Africa/Cairo</p><p>'+esc(b.status)+' · '+esc(b.financial.status)+' · Patient total '+egp(b.receipt.due)+'</p><div class="actions">'+button('View receipt','receipt','data-id="'+esc(b.id)+'"','ghost')+b.actions.map(k=>button(actionNames[k],'manage-booking','data-id="'+esc(b.id)+'" data-step="'+k+'"','secondary')).join('')+'</div>')).join('');
  const metrics=['admin','facility'].includes(user.role)?profileFacts({expected:egp(sum(b=>b.financial.target)),paid:egp(sum(b=>b.financial.paid)),due:egp(sum(b=>Math.max(0,b.financial.balance))),refund:egp(sum(b=>Math.max(0,-b.financial.balance))),insurer:egp(sum(b=>['Cancelled','No show'].includes(b.status)?0:b.receipt.insurer)),settled:egp(sum(b=>b.claim==='Paid (demo)'?b.receipt.insurer:0))},{expected:'Patient charges after voids',paid:'Net simulated receipts',due:'Patient outstanding',refund:'Refunds due',insurer:'Estimated insurer share',settled:'Settled demo claims'}):'';
- return '<section><h2>Reservations and financials</h2><p>Cancel or move a confirmed appointment before its Cairo start time. Moves retain the doctor and original estimate. Cancel and rebook to change provider or policy.</p>'+filter+metrics+'<div class="book-list">'+(cards||msg('No reservations match this selection.'))+'</div></section>';
+ const body=user.role==='admin'?crmTable('reservations',{label:'Reservations and claims',headers:['Doctor','Facility','Date','Time (Cairo)','Reservation','Payment','Claim','Patient total (EGP)'],rows:filtered.map(b=>({
+  id:b.id,cells:[b.doctorName,b.facilityName,b.date,b.time,b.status,b.financial.status,b.claim,b.receipt.due/100],
+  actions:button('Open reservation','crm-booking','data-id="'+esc(b.id)+'"','secondary')
+ }))}):'<div class="book-list">'+(cards||msg('No reservations match this selection.'))+'</div>';
+ return '<section><h2>Reservations and financials</h2><p>Cancel or move a confirmed appointment before its Cairo start time. Moves retain the doctor and original estimate. Cancel and rebook to change provider or policy.</p>'+filter+metrics+body+'</section>';
 }
 async function bookingsPage(){if(!user)return signin('Reservations');return mast('Reservation management','Reservations','Review appointments and simulated receipts.')+section(await reservationsPanel());}
 
@@ -235,9 +262,12 @@ function editor(kind,b){
 let cmsRows=[];
 async function cms(){
  if(user?.role!=='admin')return signin('Admin CMS');
- const special=['claim','calendar','manager'].includes(cmsKind);const {rows}=special?{rows:[]}:await api('cms?kind='+cmsKind);cmsRows=rows;
+ const current=cmsKind,special=['claim','calendar'].includes(current),manager=current==='manager';
+ const {rows:items}=special?{rows:[]}:await api('cms?kind='+(manager?'account':current));
+ const rows=manager?items.filter(x=>x.role==='facility'):items;
+ cmsRows=rows;
  const title=x=>x.name||x.display||x.title||x.topic||x.event||x.id;
- const editable=!!cmsFields[cmsKind]||cmsKind==='account';
+ const editable=!!cmsFields[current]||current==='account'||manager;
  const groups=[['Directory',['facility','doctor','insurer']],['Publishing',['page','article','social']],['Administration',['account','contact','audit','claim','calendar','manager']]];
  const labels=Object.fromEntries(cmsKinds);
  const menu=groups.map(([group,kinds])=>'<details open><summary>'+group+'</summary>'+kinds.map(id=>button(labels[id],'cms-kind','data-id="'+id+'" aria-pressed="'+(id===cmsKind)+'"','cms-section')).join('')+'</details>').join('');
@@ -255,21 +285,21 @@ async function cms(){
   social:[['Platform',x=>x.network],['Profile URL',x=>x.url],['Status',state]],
   contact:[['Request',x=>x.topic],['Received',x=>x.created],['Status',x=>x.status]],
   audit:[['Event',x=>x.event],['Date',x=>x.created?.slice(0,10)],['Time (UTC)',x=>x.created?.slice(11,19)]],
-  claim:[['Facility',x=>x.facilityName],['Visit date',x=>x.date],['Reservation',x=>x.reservation],['Approval',x=>x.approval],['Claim',x=>x.claim],['Sample plan',x=>x.plan]]
- }[cmsKind]||[];
- const headers=columns.map(([name])=>name);if(editable)headers.push('Action');
- const records=dataTable(headers,rows.map((x,i)=>{
-  const cells=columns.map(([,read])=>esc(read(x)??unavailable));
-  if(editable)cells.push(button('Edit','cms-edit','data-index="'+i+'"','ghost'));return cells;
- }),labels[cmsKind]);
+  manager:[['Manager',x=>x.display],['Alias',x=>x.username],['Access',state]]
+ }[current]||[];
+ const archive=['facility','doctor','article','social'].includes(current)?current:null;
+ const records=!special?crmTable(current,{label:labels[current],headers:columns.map(([name])=>name),archive,rows:rows.map((x,i)=>({
+   id:x.id||'row-'+i,cells:columns.map(([,read])=>read(x)??unavailable),archivable:!!x.active,
+   actions:editable&&x.role!=='admin'?button('Edit','cms-edit','data-id="'+esc(x.id)+'"','secondary'):''
+ }))}):'';
  const nav='<nav aria-label="CMS sections">'+menu+'</nav>';
- return '<div class="cms-shell"><header class="cms-top"><img class="cms-logo" src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong><button type="button" class="theme-switch" data-theme-toggle aria-label="Switch color theme" hidden></button>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work"><h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2>'+(special?(cmsKind==='claim'?await reservationsPanel():cmsKind==='calendar'?await calendarPanel(db.doctors):organizationSetup()):'<div class="cms-columns"><section class="panel"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[cmsKind]?button('New record','cms-new','','ghost'):'')+'</div><div class="cms-scroll">'+records+(rows.length?'':msg('No records in this section.'))+'</div></section><section class="panel cms-editor">'+editor(cmsKind,cmsEditor)+'</section></div>')+'</div></div>';
+ return '<div class="cms-shell"><header class="cms-top"><img class="cms-logo" src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong><button type="button" class="theme-switch" data-theme-toggle aria-label="Switch color theme" hidden></button>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work"><h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2>'+(special?(current==='claim'?await reservationsPanel():await calendarPanel(db.doctors)):'<section class="panel crm-records"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[current]?button('New record','cms-new','','secondary'):manager?button('New manager','cms-manager-new','','secondary'):'')+'</div>'+records+'</section>')+'</div></div>';
 
 }
 async function render(keepPublicFallback=false){
  const [r,id]=route(),t=++token;navRender(r);
  const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,register,profile,health,bookings:bookingsPage,cms};
- try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='home')animateInsights();if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
+ try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='cms')initCrm(main);if(r==='home')animateInsights();if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
  catch(e){if(t===token&&!keepPublicFallback)main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));}
 }
 function navigate(r){if(modal.open)modal.close();const to=pagePath(r);if(location.pathname+location.search===to)render();else location.assign(to);}
@@ -288,7 +318,7 @@ document.addEventListener('submit',async e=>{
   if(formId==='calendar-week'){calendarDoctor=x.doctor;weekStart=x.day;return render();}
   if(formId==='calendar-update'){await api('calendar',{doctor:calendarDoctor,dates:new FormData(f).getAll('days'),time:x.time,action:x.action});await render();notify('Calendar refreshed. Booked slots were preserved.');return;}
   if(formId==='facility-settings'){await api('facility-settings',{outFee:Number(x.fee),net:db.insurers.filter(i=>x['network-'+i.id]==='on').map(i=>Number(i.id))});await render();notify('Facility settings saved.');return;}
-  if(formId==='manager-setup'){const result=await api('manager-setup',x);f.reset();open('Organization account created','<p>Store this one-time demo password privately.</p><code>'+esc(result.password)+'</code>');return;}
+  if(formId==='manager-setup'){const result=await api('manager-setup',x);f.reset();if(cmsKind==='manager')await render();open('Organization account created','<p>Store this one-time demo password privately.</p><code>'+esc(result.password)+'</code>');return;}
   if(formId==='booking-filter'){bookingFilters=x;return render();}
   if(formId==='confirm-booking-action'){await api('booking-action',x);modal.close();await render();notify('Reservation updated.');return;}
   if(formId==='home-search'){navigate('directory?q='+encodeURIComponent(x.q.trim()));return;}
@@ -304,16 +334,27 @@ document.addEventListener('submit',async e=>{
   if(formId==='private-profile'){
    const admin=user.role==='admin',path='profile-detail'+(admin?'?account='+encodeURIComponent(cmsEditor.id):'');
    const changed=Object.fromEntries(Object.entries(x).filter(([k,v])=>v!==Array.from(f.elements[k].options).find(o=>o.defaultSelected)?.value));
-   await api(path,changed);if(admin)cmsEditor={...cmsEditor,detail:await api(path)};await render();notify('Profile details saved.');return;
+   await api(path,changed);if(admin){const updated={...cmsEditor,detail:await api(path)};openCrmEditor('account',updated);modal.querySelector('.crm-dialog-notice').textContent='Profile details saved.';}else{await render();notify('Profile details saved.');}return;
+  }
+  if(formId==='cms-bulk-confirm'){
+    if(!archivePending)throw Error('Select records again.');
+    const {kind,ids,clear}=archivePending;
+    const result=await api('cms/bulk',{kind,action:'archive',ids});archivePending=null;clear();
+    modal.close();await reload();notify(result.archived+' '+(result.archived===1?'record':'records')+' archived.');return await render();
+  }
+  if(formId==='crm-calendar-slot'){
+    await api('calendar',{doctor:x.doctor,dates:[x.date],time:x.time,action:x.action});
+    modal.close();await render();notify('Calendar slot updated.');return;
   }
   if(formId==='cms-save'){
     const fields={...x,prior:x.prior==='on'};delete fields.id;delete fields.active;
-    await api('cms',{kind:cmsKind,id:x.id,active:x.active==='on',fields});
-    cmsEditor=null;await reload();notify('Saved to the database.');return await render();
+    await api('cms',{kind:cmsEditorKind,id:x.id,active:x.active==='on',fields});
+    cmsEditor=cmsEditorKind=null;modal.close();await reload();notify('Saved to the database.');return await render();
   }
  }catch(e){
   const area=formId==='lookup'?$('lookup-result'):formId==='insurance-quote'?$('quote-result'):null;
-  if(area)area.innerHTML=msg(e.message);else notify(e.message);
+  const inline=f.closest('.crm-dialog')?.querySelector('.crm-dialog-notice');
+  if(area)area.innerHTML=msg(e.message);else if(inline)inline.textContent=e.message;else notify(e.message);
  }finally{if(btn)btn.disabled=false;}
 });
 document.addEventListener('change',e=>{if(e.target.form?.id==='reserve'&&['plan','member'].includes(e.target.name)){booking.plan=null;$('booking-final').replaceChildren();$('booking-quote').replaceChildren();}});
@@ -326,7 +367,7 @@ document.addEventListener('click',async e=>{
   if(a==='clear'){search={};return render();}
   if(a==='choose-slot'){slotDialog(id,el.dataset.doctor,el.dataset.day,el.textContent);return;}
   if(a==='quote-booking'){await reviewQuote();return;}
-  if(a==='logout'){await api('logout',{});user=null;cmsEditor=null;navigate('home');return;}
+  if(a==='logout'){await api('logout',{});user=null;cmsEditor=cmsEditorKind=archivePending=null;resetCrmTables();navigate('home');return;}
   if(a==='consent'){await api('consent',{allow:el.dataset.allow==='true'});notify('Sample consent updated.');return render();}
   if(a==='view-doc'){const d=await api('document?id='+encodeURIComponent(id));open(d.name,'<p>'+esc(d.content).replaceAll('\n','<br>')+'</p>');return;}
   if(a==='receipt'||a==='calendar-detail'){
@@ -349,8 +390,24 @@ document.addEventListener('click',async e=>{
   }
   if(a==='cms-menu'){open('CMS sections',document.querySelector('.cms-side').innerHTML);return;}
   if(a==='cms-kind'){if(modal.open)modal.close();cmsKind=id;cmsEditor=null;return render();}
-  if(a==='cms-new'){cmsEditor=null;return render();}
-  if(a==='cms-edit'){cmsEditor=cmsRows[Number(el.dataset.index)];if(cmsKind==='account'&&['patient','doctor'].includes(cmsEditor.role))cmsEditor={...cmsEditor,detail:await api('profile-detail?account='+encodeURIComponent(cmsEditor.id))};await render();document.querySelector('.cms-editor input:not([type=hidden])')?.focus();return;}
+  if(a==='cms-new'){if(cmsFields[cmsKind])openCrmEditor(cmsKind,null);return;}
+  if(a==='cms-manager-new'){open('New facility manager',organizationSetup(),true);return;}
+  if(a==='cms-edit'){
+   const current=cmsKind,kind=current==='manager'?'account':current;
+   let record=cmsRows.find(x=>x.id===id);if(!record||record.role==='admin')return;
+   if(kind==='account'&&['patient','doctor'].includes(record.role))record={...record,detail:await api('profile-detail?account='+encodeURIComponent(record.id))};
+   if(cmsKind===current)openCrmEditor(kind,record);return;
+  }
+  if(a==='crm-booking'){
+   const b=reservationRows.find(r=>r.id===id);if(!b)throw Error('Refresh reservations and try again.');
+   open('Reservation details',receiptDetail(b)+'<div class="actions">'+b.actions.map(k=>button(actionNames[k],'manage-booking','data-id="'+esc(b.id)+'" data-step="'+k+'"','secondary')).join('')+'</div>',true);return;
+  }
+  if(a==='cms-edit-slot'){
+   const {date,time,doctor,state}=el.dataset;
+   open('Edit calendar slot','<p>'+esc(date)+' · '+esc(time)+' (Africa/Cairo)</p><form id="crm-calendar-slot" class="stack">'+
+    ['date','time','doctor'].map(k=>'<input type="hidden" name="'+k+'" value="'+esc(el.dataset[k])+'">').join('')+
+    field('Availability',sel('action',opt('open','Available',state==='Blocked'?'block':'open')+opt('block','Blocked',state==='Blocked'?'block':'open')))+'<button class="btn">Save availability</button></form>',true);return;
+  }
  }catch(e){notify(e.message);}
 });
 addEventListener('hashchange',()=>{if(modal.open)modal.close();render().then(()=>{window.scrollTo(0,0);main.focus({preventScroll:true});});});

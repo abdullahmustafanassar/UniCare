@@ -82,3 +82,32 @@ body:has(.cms-shell)>.header,body:has(.cms-shell)>.site-footer{display:none}
 .uc-contact-sample form{margin:0}
 @media(max-width:760px){.uc-contact-grid{grid-template-columns:1fr}.uc-contact-aside{grid-row:1}}
 @media(max-width:540px){.uc-contact-fields{grid-template-columns:1fr}}
+
+/* Admin data tools occupy the entire workspace beside the navigation.
+   At smaller widths only the table scrolls horizontally. */
+.crm-records,.crm-table{width:100%;min-width:0;max-width:100%}
+.crm-records{padding:clamp(12px,2vw,24px)}
+.crm-table{margin:14px 0 0;color:var(--ink)}
+.crm-table-tools{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.crm-table-tools .field{min-width:0;flex:0 1 auto;margin:0}
+.crm-table-tools .field:first-child{flex:1 1 220px}
+.crm-table-tools input,.crm-table-tools select{width:100%;min-height:42px}
+.crm-table-tools select{min-width:5rem}
+.crm-table-actions,.crm-row-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.crm-table-actions button:disabled,.crm-table-pages button:disabled{opacity:.52;cursor:not-allowed}
+.crm-table-selection{margin:10px 0;color:var(--copy);font-size:.85rem}
+.crm-table-selection>span:first-child{font-weight:750;margin-inline-end:7px}
+.crm-table-scroll{border:1px solid var(--line);border-radius:9px;background:var(--paper);max-height:none}
+.crm-table-scroll table{min-width:580px;width:100%;table-layout:auto}
+.crm-table-scroll caption{padding:10px 12px;color:var(--ink)}
+.crm-table-scroll thead{background:var(--pale);color:var(--ink)}
+.crm-table-scroll :is(td,th){min-width:0;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.crm-table-scroll th[scope=row]{font-weight:650}
+.crm-table-scroll :is(td,th):first-child{width:1%;padding-inline:12px}
+.crm-table-scroll th button{border:0;background:none;color:inherit;font:inherit;font-weight:750;text-align:start;cursor:pointer;padding:0;white-space:normal}
+.crm-table-scroll :is(td,th) input[type=checkbox]{width:1.05rem;height:1.05rem;margin:2px 0 0;accent-color:var(--brand,#176c98)}
+.crm-table-pages{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:9px;margin:12px 0 0;color:var(--copy);font-size:.9rem}
+.crm-table-pages nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+dialog.crm-dialog{width:min(850px,calc(100vw - 28px));max-width:calc(100vw - 28px);max-height:calc(100dvh - 28px);overflow:auto}
+.crm-dialog-notice:not(:empty){margin:.5rem 0 1rem;padding:.65rem;background:var(--pale);border:1px solid var(--line);border-radius:7px}
+@media(max-width:540px){.crm-table-actions{width:100%}.crm-table-pages{align-items:flex-start;flex-direction:column}.crm-records>.head-row{flex-wrap:wrap}}
