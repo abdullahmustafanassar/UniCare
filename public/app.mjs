@@ -151,29 +151,96 @@ function documentTable(detail,admin){
   return cells;
  }),'Document register');
 }
-function profileCard(detail,admin){
- const {values,role,editable}=detail;
- const image=img('/avatar-'+values.avatar.toLowerCase()+'.svg','Fictional '+role+' portrait for '+detail.display,'width="80" height="80"');
+function profileEdit(detail){
+ const {editable,values}=detail;
  const controls=editable.map(k=>{
   const options=detail.choices[k].map(v=>opt(v,k==='plan'?(db.insurers.find(i=>i.id===v)?.plan||'Unavailable plan'):v,values[k])).join('');
   return field(profileLabels[k],sel(k,opt('','Not supplied',values[k])+options));
  }).join('');
+ return '<details class="uc-profile-edit"><summary>Edit sample details</summary><form id="private-profile" class="stack">'+controls+'<button class="btn">Save profile details</button></form></details>';
+}
+function profileCard(detail,admin){
+ const {values,role}=detail;
+ const image=img('/avatar-'+values.avatar.toLowerCase()+'.svg','Fictional '+role+' portrait for '+detail.display,'width="80" height="80"');
  const primary=Object.fromEntries(Object.entries(profileLabels).filter(([k])=>Object.hasOwn(values,k)&&!['avatar','plan','status','period'].includes(k)));
  const affiliations=detail.affiliations.map(x=>esc(x.specialty)+' · '+esc(x.facility)+'<br>Next available: '+esc(x.next)).join('<br>');
  return '<article class="panel profile-card"><div class="portrait-heading">'+image+'<div>'+subgroup('Synthetic profile')+'<h2>'+esc(detail.display)+'</h2><p>'+esc(role)+'</p></div></div>'+profileFacts(values,primary)+(role==='doctor'?'<h3>Clinical affiliations</h3><p>'+(affiliations||'No linked directory listing.')+'</p>':'')+(role==='patient'?'<h3>Assigned insurance</h3>'+(detail.coverage?profileFacts(detail.coverage,benefitLabels):msg('No insurance company or plan assigned.'))+'<p class="hint">Fictional benefits. Booking checks this assignment for the selected appointment date. The final split depends on the facility network.</p>':'')+
- '<details><summary>Edit sample details</summary><form id="private-profile" class="stack">'+controls+'<button class="btn">Save profile details</button></form></details>'+(admin?'<h3>Document metadata</h3>'+documentTable(detail,true):'')+'</article>';
+ profileEdit(detail)+(admin?'<h3>Document metadata</h3>'+documentTable(detail,true):'')+'</article>';
 }
 
+let profileSection='overview';
+const profileRoles={patient:'Patient',doctor:'Doctor',admin:'Administrator',facility:'Facility manager',insurer:'Insurer'};
+const rolePortrait=detail=>{
+ const avatar=String(detail?.values?.avatar||'').toLowerCase();
+ return ['harbor','sage','coral','indigo'].includes(avatar)?'/avatar-'+avatar+'.svg':'';
+};
+function accountTabs(items){
+ return '<div class="uc-profile-tabs" role="tablist" aria-label="Profile sections">'+items.map(([id,label])=>'<button type="button" data-profile-tab="'+id+'" id="uc-profile-tab-'+id+'" role="tab" aria-controls="uc-profile-panel-'+id+'" aria-selected="'+(id===profileSection)+'" tabindex="'+(id===profileSection?'0':'-1')+'">'+esc(label)+'</button>').join('')+'</div>';
+}
+function accountPanel(id,body){
+ return '<div class="uc-profile-tabpanel" id="uc-profile-panel-'+id+'" role="tabpanel" aria-labelledby="uc-profile-tab-'+id+'" tabindex="0"'+(id===profileSection?'':' hidden')+'>'+body+'</div>';
+}
+function mountAccountProfile(root){
+ const bar=root.querySelector('.uc-profile-tabs');if(!bar)return;
+ const tabs=[...bar.querySelectorAll('[data-profile-tab]')];
+ function select(tab){
+  profileSection=tab.dataset.profileTab;
+  for(const control of tabs){
+   const active=control===tab;control.setAttribute('aria-selected',String(active));control.tabIndex=active?0:-1;
+   root.querySelector('#'+control.getAttribute('aria-controls')).hidden=!active;
+  }
+  tab.focus();
+ }
+ bar.addEventListener('click',event=>{const tab=event.target.closest('[data-profile-tab]');if(tab)select(tab)});
+ bar.addEventListener('keydown',event=>{
+  const index=tabs.indexOf(event.target);if(index<0)return;
+  const next={ArrowRight:(index+1)%tabs.length,ArrowLeft:(index+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1}[event.key];
+  if(next!==undefined){event.preventDefault();select(tabs[next]);}
+ });
+}
+function profileDocuments(detail,role){
+ const categories=role==='doctor'?['credential']:['report','lab'];
+ const names={report:'Visit report',lab:'Lab result',credential:'Professional credential'};
+ return '<article class="panel"><h2>Reports and documents</h2>'+documentTable(detail,false)+'</article>'+
+ '<article class="panel"><h2>Upload a sample document</h2><p>Download a UniCare template, then upload that unchanged file. Real health records, scans and credential files are rejected.</p><div class="actions">'+categories.map(k=>'<a href="/api/template?kind='+k+'" download>'+names[k]+' template</a>').join('')+'</div><form id="upload" class="stack">'+field('Sample template',sel('kind',categories.map(k=>opt(k,names[k])).join('')))+field('Choose sample file','<input type="file" name="file" accept=".txt" required>')+'<button class="btn">Upload sample file</button></form></article>';
+}
 async function profile(){
  if(!user)return signin('My profile');
- const p=await api('profile');
- const canDoc=['patient','doctor'].includes(user.role);
- if(user.role==='facility')return mast('Facility management',p.user.display,'Assigned organization account')+section(link('Manage reservations','bookings')+button('Sign out','logout')+await managerSettings());
- const detail=canDoc?await api('profile-detail'):null;
- const categories=user.role==='doctor'?['credential']:['report','lab'];
- return mast('Account profile',p.user.display,'Role: '+p.user.role+' · Private demo account')+section('<div class="actions">'+link('View reservations','bookings','secondary')+(['patient','doctor'].includes(user.role)?link('Health record tools','health','secondary'):'')+(user.role==='admin'?link('Open Admin CMS','cms','secondary'):'')+button('Sign out','logout','','ghost')+'</div>'+(detail?profileCard(detail,false):'')+'<div class="section two">'+(canDoc?'<article class="panel"><h2>Reports and documents</h2>'+documentTable(detail,false)+'</article><article class="panel soft"><h2>Upload a sample document</h2><p>Download a UniCare template, then upload that unchanged file. Real health records, scans and credential files are rejected.</p><div class="actions">'+categories.map(k=>'<a href="/api/template?kind='+k+'" download>'+k+' sample</a>').join('')+'</div><form id="upload" class="stack">'+field('Sample template',sel('kind',categories.map(k=>opt(k,{report:'Visit report',lab:'Lab result',credential:'Professional credential'}[k])).join('')))+field('Choose sample file','<input type="file" name="file" accept=".txt" required>')+'<button class="btn">Upload sample file</button></form></article>':'')+'</div>'+
- (user.role==='patient'?'<div class="two">'+panel('Insurance lookup consent','<p>Allow the demo insurer to see your limited coverage profile. This does not share your documents.</p>'+button(p.user.lookup?'Revoke sample consent':'Grant sample consent','consent','data-allow="'+(!p.user.lookup)+'"'))+panel('Health snapshot','<p>Use the reports panel to upload a sample lab or visit note. The sample medical blog explains how to prepare and understand records.</p>'+link('Browse medical blog','blog','secondary'))+'</div>':'')+
- (user.role==='doctor'?await calendarPanel(p.doctors):''));
+ const p=await api('profile'),role=p.user.role,patient=role==='patient',doctor=role==='doctor',admin=role==='admin';
+ const detail=patient||doctor?await api('profile-detail'):null;
+ const roleName=profileRoles[role]||'Member',portrait=rolePortrait(detail);
+ const initials=p.user.display.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase();
+ const identity=portrait?img(portrait,'','width="96" height="96"'):('<span aria-hidden="true">'+esc(initials)+'</span>');
+ const menu=[['overview','Overview']];
+ if(detail)menu.push(['about','About'],['documents','Reports & documents']);
+ if(patient)menu.push(['coverage','Insurance']);
+ if(doctor)menu.push(['availability','Availability']);
+ if(role==='facility')menu.push(['network','Network & pricing']);
+ if(!menu.some(([id])=>id===profileSection))profileSection='overview';
+ const account={role:roleName,alias:p.user.username};if(p.syntheticId)account.reference=p.syntheticId;
+ if(detail)account.documents=String(detail.documents.length);
+ const summaryLabels={role:'Account role',alias:'Sign-in alias',reference:'Sample reference',documents:'Sample documents'};
+ const copy={patient:'Review your profile, insurance assignment and sample records.',doctor:'Manage the details, credentials and availability linked to your account.',admin:'Open the CRM to manage the directory, publishing and administration.',facility:'Manage your facility’s network participation and reservation settings.',insurer:'Review reservations routed to your insurer account.'}[role]||'Review your private UniCare account settings.';
+ const quick=(admin?link('Open Admin CRM','cms','btn'):link('View reservations','bookings','btn'))+
+  (detail?link('Health record tools','health','secondary'):'')+button('Sign out','logout','','ghost');
+ const facts=detail?Object.fromEntries(Object.entries(profileLabels).filter(([k])=>Object.hasOwn(detail.values,k)&&!['avatar','plan','status','period','allergies','medicines','history'].includes(k))):null;
+ let about='',workspace=accountPanel('overview','<article class="panel"><h2>Account overview</h2><p>'+esc(copy)+'</p>'+profileFacts(account,summaryLabels)+'</article>');
+ if(detail){
+  const sensitive={allergies:profileLabels.allergies,medicines:profileLabels.medicines,history:profileLabels.history};
+  about='<article class="panel"><h2>Profile details</h2>'+profileFacts(detail.values,facts)+(patient?'<h3>Sample health summary</h3>'+profileFacts(detail.values,sensitive):'')+
+  (doctor?'<h3>Clinical affiliations</h3>'+(detail.affiliations.length?'<ul class="uc-profile-affiliations">'+detail.affiliations.map(x=>'<li><strong>'+esc(x.specialty)+'</strong><span>'+esc(x.facility)+'</span><small>Next available: '+esc(x.next)+'</small></li>').join('')+'</ul>':msg('No linked directory listing.')):'')+profileEdit(detail)+'</article>';
+  workspace+=accountPanel('about',about)+accountPanel('documents',profileDocuments(detail,role));
+ }
+ if(patient){
+  const insurance=detail.coverage?profileFacts(detail.coverage,benefitLabels):msg('No insurance company or plan assigned.');
+  workspace+=accountPanel('coverage','<article class="panel"><h2>Assigned insurance</h2>'+insurance+'<p class="hint">Sample benefits only. Booking checks your assignment for the appointment date and facility network.</p></article>'+
+   panel('Insurance lookup consent','<p>Allow the demo insurer to see your limited coverage profile. This does not share your documents.</p>'+button(p.user.lookup?'Revoke sample consent':'Grant sample consent','consent','data-allow="'+(!p.user.lookup)+'"')));
+ }
+ if(doctor)workspace+=accountPanel('availability',await calendarPanel(p.doctors.filter(d=>d.active)).catch(()=>msg('The availability calendar is temporarily unavailable. Refresh to try again.')));
+ if(role==='facility')workspace+=accountPanel('network',await managerSettings().catch(()=>msg('Facility settings are temporarily unavailable.')));
+ const side=detail?panel(patient?'At a glance':'Professional details',profileFacts(patient?(detail.coverage??{}):detail.values,patient?{company:'Insurance company',plan:'Plan',status:'Coverage status'}:{qualification:'Qualification',credentialStatus:'Credential review',consultation:'Consultation format'})):'';
+ return '<div class="shell uc-profile"><div class="uc-profile-head"><div class="uc-profile-identity"><div class="uc-profile-avatar">'+identity+'</div><div class="uc-profile-name">'+subgroup('My profile')+'<h1>'+esc(p.user.display)+'</h1><p>'+esc(roleName)+' · '+esc(p.user.username)+'</p></div></div><div class="actions">'+quick+'</div></div>'+accountTabs(menu)+'<div class="uc-profile-layout"><div class="uc-profile-main">'+workspace+'</div><aside class="uc-profile-side" aria-label="Account information">'+side+
+ '<article class="panel"><h2>Account tools</h2><div class="uc-profile-tools">'+(admin?link('Manage UniCare','cms','ghost'):link('Reservation management','bookings','ghost'))+(detail?link('Health record tools','health','ghost'):'')+link('Back to website','home','ghost')+'</div></article></aside></div></div>';
 }
 async function health(){
  if(!['patient','doctor'].includes(user?.role))return signin('Health record tools');
@@ -305,14 +372,45 @@ function cmsNavigation(){
  const menu=groups.map(([group,kinds])=>'<details open><summary>'+group+'</summary>'+kinds.map(id=>button(labels[id],'cms-kind','data-id="'+id+'" aria-pressed="'+(id===cmsKind)+'"','cms-section')).join('')+'</details>').join('');
  return '<nav aria-label="CMS sections">'+home+menu+'</nav>';
 }
+const crmIcon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+({
+ menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
+ search:'<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+ website:'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c4 4.5 4 12.5 0 17M12 3.5c-4 4.5-4 12.5 0 17"/>',
+ news:'<path d="M18 8a6 6 0 0 0-12 0c0 5-2 5-2 8h16c0-3-2-3-2-8m-8 11a2 2 0 0 0 4 0"/>',
+ chevron:'<path d="m7 10 5 5 5-5"/>'
+}[name]||'')+'</svg>';
+let cmsCollapsed=false;
+const cmsSearchResults=q=>{
+ const s=String(q??'').trim().toLowerCase();
+ return [['dashboard','Dashboard'],...cmsKinds].filter(row=>!s||row[1].toLowerCase().includes(s));
+};
+function cmsSearch(q=''){
+ const suggestions=cmsSearchResults(q);
+ return '<div class="crm-quick-search"><label for="crm-section-query">Search CRM sections</label><input id="crm-section-query" type="search" value="'+esc(q)+'" placeholder="Try doctors or blog" maxlength="60"><div class="crm-search-matches" aria-live="polite">'+cmsSearchSuggestions(suggestions)+'</div></div>';
+}
+function cmsSearchSuggestions(matches){
+ return matches.length?matches.map(([id,label])=>button(label,'cms-kind','data-id="'+id+'"','cms-section')).join(''):msg('No matching sections.');
+}
 function cmsLayout(nav,content){
- return '<div class="cms-shell"><header class="cms-top"><img class="cms-logo" src="/logo-ink-en.png" alt="UniCare"><strong>Administration</strong><button type="button" class="theme-switch" data-theme-toggle aria-label="Switch color theme" hidden></button>'+button('Sections','cms-menu','','cms-toggle')+'<a href="/">View website</a><a href="/profile">Profile</a></header><aside class="cms-side">'+nav+'</aside><div class="cms-work">'+content+'</div></div>';
+ const name=String(user?.display||'Administrator');
+ const navigationAria=matchMedia('(max-width: 740px)').matches?' aria-haspopup="dialog"':' aria-expanded="'+(!cmsCollapsed)+'" aria-controls="crm-side"';
+ const initials=(name.trim().split(/\s+/).slice(0,2).map(x=>Array.from(x)[0]).join('')||'A').toUpperCase();
+ return '<div class="cms-shell'+(cmsCollapsed?' cms-shell-compact':'')+'"><header class="cms-top">'+
+ '<a href="/cms" class="crm-top-brand" aria-label="UniCare admin dashboard"><img class="cms-logo" src="/logo-ink-en.png" alt="UniCare"></a>'+
+ '<button type="button" class="crm-top-button crm-nav-trigger" data-action="cms-menu" aria-label="Toggle CRM sections"'+navigationAria+'>'+crmIcon('menu')+'</button>'+
+ '<form id="cms-quick-search" class="crm-top-search" role="search"><input name="query" type="search" aria-label="Find a CRM section" placeholder="Search sections…" maxlength="60"><button type="submit" aria-label="Search sections">'+crmIcon('search')+'</button></form>'+
+ '<div class="crm-top-tools"><button type="button" class="crm-top-button crm-mobile-search" data-action="cms-search" aria-label="Search sections">'+crmIcon('search')+'</button>'+
+ '<a href="/" class="crm-top-button crm-site-link" title="View website" aria-label="View website">'+crmIcon('website')+'</a>'+
+ '<button type="button" class="theme-switch crm-top-button" data-theme-toggle aria-label="Switch color theme" hidden></button>'+
+ '<button type="button" class="crm-top-button" data-action="cms-news" aria-label="UniCare news" title="UniCare news">'+crmIcon('news')+'</button>'+
+ '<details class="crm-account"><summary aria-label="Account options"><span class="crm-avatar" aria-hidden="true">'+esc(initials)+'</span><span class="crm-account-label"><b>'+esc(name)+'</b><small>Administrator</small></span>'+crmIcon('chevron')+'</summary><div class="crm-account-menu"><a href="/profile">My profile</a><a href="/" class="crm-site-alt">View website</a>'+button('Sign out','logout','','crm-account-signout')+'</div></details></div></header>'+
+ '<aside class="cms-side" id="crm-side">'+nav+'</aside><div class="cms-work">'+content+'</div></div>';
 }
 
 async function render(keepPublicFallback=false){
  const [r,id]=route(),t=++token;navRender(r);
  const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,register,profile,health,bookings:bookingsPage,cms};
- try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='cms'){initCrm(main);mountDashboard(main);}if(r==='home')animateInsights();if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
+ try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='cms'){initCrm(main);mountDashboard(main);}if(r==='home')animateInsights();if(r==='profile')mountAccountProfile(main);if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
  catch(e){if(t===token&&!keepPublicFallback)main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));}
 }
 function navigate(r){if(modal.open)modal.close();const to=pagePath(r);if(location.pathname+location.search===to)render();else location.assign(to);}
@@ -328,6 +426,7 @@ document.addEventListener('submit',async e=>{
  const btn=f.querySelector('button[type=submit],button:not([type])');if(btn)btn.disabled=true;
  const x=Object.fromEntries(new FormData(f));
  try{
+  if(formId==='cms-quick-search'){open('Go to a section',cmsSearch(x.query));modal.querySelector('input')?.focus();return;}
   if(formId==='calendar-week'){calendarDoctor=x.doctor;weekStart=x.day;return render();}
   if(formId==='calendar-update'){await api('calendar',{doctor:calendarDoctor,dates:new FormData(f).getAll('days'),time:x.time,action:x.action});await render();notify('Calendar refreshed. Booked slots were preserved.');return;}
   if(formId==='facility-settings'){await api('facility-settings',{outFee:Number(x.fee),net:db.insurers.filter(i=>x['network-'+i.id]==='on').map(i=>Number(i.id))});await render();notify('Facility settings saved.');return;}
@@ -370,6 +469,9 @@ document.addEventListener('submit',async e=>{
   if(area)area.innerHTML=msg(e.message);else if(inline)inline.textContent=e.message;else notify(e.message);
  }finally{if(btn)btn.disabled=false;}
 });
+document.addEventListener('input',e=>{if(e.target.id==='crm-section-query')modal.querySelector('.crm-search-matches').innerHTML=cmsSearchSuggestions(cmsSearchResults(e.target.value));});
+document.addEventListener('keydown',e=>{const menu=main.querySelector('.crm-account[open]');if(e.key==='Escape'&&menu){menu.open=false;menu.querySelector('summary')?.focus();}if(e.key==='Enter'&&e.target.id==='crm-section-query'){e.preventDefault();modal.querySelector('.crm-search-matches button')?.click();}});
+document.addEventListener('click',e=>{const menu=main.querySelector('.crm-account[open]');if(menu&&!menu.contains(e.target))menu.open=false;});
 document.addEventListener('change',e=>{if(e.target.form?.id==='reserve'&&['plan','member'].includes(e.target.name)){booking.plan=null;$('booking-final').replaceChildren();$('booking-quote').replaceChildren();}});
 document.addEventListener('click',async e=>{
  const el=e.target.closest('[data-action]');if(!el)return;
@@ -401,7 +503,12 @@ document.addEventListener('click',async e=>{
    open(title,'<p>'+esc(d.answer||d.summary||d.content).replaceAll('\n','<br>')+'</p>'+chart+(d.method?msg(d.method):'')+(d.page?'<p class="hint">Source: '+esc(d.name)+' · page '+d.page+'</p>':''));
    return;
   }
-  if(a==='cms-menu'){open('CMS sections',document.querySelector('.cms-side').innerHTML);return;}
+  if(a==='cms-menu'){
+   if(matchMedia('(max-width: 740px)').matches){open('CMS sections',main.querySelector('.cms-side').innerHTML);return;}
+   const shell=main.querySelector('.cms-shell');cmsCollapsed=shell.classList.toggle('cms-shell-compact');el.setAttribute('aria-expanded',String(!cmsCollapsed));return;
+  }
+  if(a==='cms-search'){open('Go to a section',cmsSearch());modal.querySelector('input')?.focus();return;}
+  if(a==='cms-news'){if(cmsKind!=='dashboard'){cmsKind='dashboard';await render();}const news=main.querySelector('#dash-news');news?.setAttribute('tabindex','-1');news?.focus();news?.scrollIntoView({block:'center'});return;}
   if(a==='cms-refresh'){el.disabled=true;await reload().catch(()=>{});await render();main.querySelector('[data-action=cms-refresh]')?.focus({preventScroll:true});return;}
   if(a==='cms-kind'){if(modal.open)modal.close();cmsKind=id;cmsEditor=null;return render().then(()=>{const destination=main.querySelector('.cms-work h1');destination?.setAttribute('tabindex','-1');destination?.focus();});}
   if(a==='cms-new'){if(cmsFields[cmsKind])openCrmEditor(cmsKind,null);return;}

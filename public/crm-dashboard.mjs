@@ -33,13 +33,17 @@ function stacked(rows){
  const segments=rows.map((r,i)=>{if(!number(r.count))return '';const width=r.count/total*100, x=start;start+=width;return '<rect x="'+x+'" width="'+width+'" height="14" fill="'+colors[i]+'"/>';}).join('');
  return '<svg class="dash-stacked" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true">'+segments+'</svg>'+labels(rows)+(total?'':empty('No claims have been submitted or marked paid.'));
 }
-const news=[
- ['CRM update','Manage records without leaving the table','Search and sort records, export a selection to Excel, or open an editor directly from the table.','Open the directory','facility'],
- ['Reservations','Review a booking and its financials','Check sample payments, claims and reservation status together in the administration workspace.','Open reservations','claim'],
- ['Editorial tools','Keep patient education up to date','Review, edit, and publish the articles that appear in the patient-facing medical blog.','Manage articles','article']
-];
-function carousel(){
- return '<section class="dash-card dash-news" aria-labelledby="dash-news" aria-roledescription="carousel"><div class="dash-card-head"><h2 id="dash-news">UniCare news</h2><div class="dash-carousel-actions"><button type="button" data-news-step="-1" aria-label="Previous news item">‹</button><button type="button" data-news-step="1" aria-label="Next news item">›</button></div></div><div aria-live="polite">'+news.map(([tag,title,copy,label,id],i)=>'<article class="dash-slide" data-news-slide role="group" aria-roledescription="slide" aria-label="'+(i+1)+' of '+news.length+'"'+(i?' hidden':'')+'><span class="dash-tag">'+tag+'</span><h3>'+title+'</h3><p>'+copy+'</p>'+go(label,id)+'</article>').join('')+'</div><div class="dash-pagination" aria-label="Choose a news item">'+news.map((_,i)=>'<button type="button" data-news-index="'+i+'" aria-label="News item '+(i+1)+'" aria-pressed="'+(i===0)+'"></button>').join('')+'</div></section>';
+function carousel(news){
+ const controls=news.length>1?'<div class="dash-carousel-actions"><button type="button" data-news-step="-1" aria-label="Previous news item">‹</button><button type="button" data-news-step="1" aria-label="Next news item">›</button></div>':'';
+ const slides=news.map(({tag,title,copy,cta,section,image,alt,source},i)=>{
+  const approvedPhoto=/^\/blog-photos\/A\d{2,6}\.webp$/.test(image??'');
+  const credit=/^https:\/\/www\.pexels\.com\/photo\/[a-z0-9-]+-\d+\/$/.test(source??'');
+  const picture=approvedPhoto?'<figure class="dash-news-figure"><img class="dash-news-photo" src="'+esc(image)+'" alt="'+esc(alt)+'" width="960" height="540" loading="lazy">'+(credit?'<figcaption>Illustrative photo · <a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Pexels</a></figcaption>':'')+'</figure>':'';
+  const action=['facility','claim','article'].includes(section)&&cta?go(cta,section):'';
+  return '<article class="dash-slide" data-news-slide role="group" aria-roledescription="slide" aria-label="'+(i+1)+' of '+news.length+'"'+(i?' hidden':'')+'>'+picture+'<span class="dash-tag">'+esc(tag)+'</span><h3>'+esc(title)+'</h3><p>'+esc(copy)+'</p>'+action+'</article>';
+ }).join('');
+ const dots=news.length>1?'<div class="dash-pagination" aria-label="Choose a news item">'+news.map((_,i)=>'<button type="button" data-news-index="'+i+'" aria-label="News item '+(i+1)+'" aria-pressed="'+(i===0)+'"></button>').join('')+'</div>':'';
+ return '<section class="dash-card dash-news" aria-labelledby="dash-news"'+(news.length>1?' aria-roledescription="carousel"':'')+'><div class="dash-card-head"><h2 id="dash-news">UniCare news</h2>'+controls+'</div><div aria-live="polite">'+(slides||empty('No news is available.'))+'</div>'+dots+'</section>';
 }
 function articlesList(articles){
  return '<section class="dash-card dash-blog" aria-labelledby="dash-blog"><div class="dash-card-head"><h2 id="dash-blog">Latest blog articles</h2>'+go('Manage blog','article')+'</div><p class="dash-caption">Published patient education from the UniCare blog.</p>'+(articles.length?'<ul>'+articles.map(a=>{
@@ -59,7 +63,7 @@ export function dashboardMarkup(data,articles,inputError=false){
     block('status','Reservation status','All stored reservations, grouped by current status.',donut(data.reservations))+
     block('network','Facility directory','Active listings by facility type.',bars(data.network))+
     block('claims','Insurance claims','Submitted versus paid demo claims, across all reservations.',stacked(data.claims))+'</div>':'')+
-  '<div class="dash-feed">'+carousel()+articlesList(articles)+'</div></div>';
+  '<div class="dash-feed">'+carousel(data?.news??[])+articlesList(articles)+'</div></div>';
 }
 export function mountDashboard(root){
  const region=root.querySelector('.dash-news');if(!region)return;

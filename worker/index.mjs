@@ -195,6 +195,22 @@ export function quote(f,insurer,p){
  return {status:f.prior?'Preauthorization required':'In network',base:fee,extra:0,patient:part,plan:insurer.plan,approval:f.prior?'Pending':'Not required'};
 }
 const cairoNow=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+const crmNewsSeed=[
+ ['01-records','CRM update','Manage records without leaving the table','Search and sort records, export a selection to Excel, or open an editor directly from the table.','Open the directory','facility','A02','Hands hold printed pages for review'],
+ ['02-reservations','Reservations','Review a booking and its financials','Check sample payments, claims and reservation status together in the administration workspace.','Open reservations','claim','A04','Hands write an appointment on a paper calendar'],
+ ['03-publishing','Editorial tools','Keep patient education up to date','Review, edit, and publish the articles that appear in the patient-facing medical blog.','Manage articles','article','A47','Hands write in an open notebook']
+];
+async function migrateCrmNews(db){
+ const marker='crm-news-seed-v1';
+ if(await entry(db,'internal',marker))return;
+ await db.batch([
+  ...crmNewsSeed.map(([id,tag,title,copy,cta,section,photo,alt])=>{
+   const [,source]=blogPhotos[photo];
+   return db.prepare("INSERT OR IGNORE INTO records(kind,id,data) VALUES ('crm-news',?,?)").bind(id,JSON.stringify({active:true,tag,title,copy,cta,section,image:'/blog-photos/'+photo+'.webp',alt,source}));
+  }),
+  db.prepare("INSERT OR IGNORE INTO records(kind,id,data) VALUES ('internal',?,'{}')").bind(marker)
+ ]);
+}
 async function crmDashboard(db){
  const now=cairoNow(),today=now.slice(0,10);
  const {results}=await db.prepare(`
@@ -223,7 +239,8 @@ async function crmDashboard(db){
   const counts=new Map(group(id).map(x=>[x.label,x.count]));
   return labels.map(label=>({label,count:counts.get(label)??0})).filter(r=>r.label!=='Other'||r.count>0);
  };
- return {updatedAt:new Date().toISOString(),totals:Object.fromEntries(group('total').map(({label,count})=>[label,count])),
+ const news=(await list(db,'crm-news')).filter(r=>r.active===true).slice(0,8).map(({tag,title,copy,cta,section,image,alt,source})=>({tag,title,copy,cta,section,image,alt,source}));
+ return {updatedAt:new Date().toISOString(),news,totals:Object.fromEntries(group('total').map(({label,count})=>[label,count])),
   upcoming:group('upcoming'),reservations:series('reservation',['Confirmed','Attended','Cancelled','No show','Other']),
   network:series('network',['Hospitals','Clinics','Laboratories','Other']),claims:series('claim',['Submitted','Paid (demo)'])};
 }
@@ -456,7 +473,7 @@ export default {async fetch(req,env){
   if(m==='POST'&&req.headers.get('origin')&&req.headers.get('origin')!==u.origin)bad('Cross-site request rejected.',403);
   if(Number(req.headers.get('content-length')??'0')>24000)bad('Request is too large.',413);
   const db=env.DB;
-  if(!seeded)seeded=seed(db,env).then(()=>migrateProfiles(db)).catch(e=>{seeded=null;throw e});await seeded;
+  if(!seeded)seeded=seed(db,env).then(()=>migrateProfiles(db)).then(()=>migrateCrmNews(db)).catch(e=>{seeded=null;throw e});await seeded;
   const a=await auth(db,req);
   const require=(...roles)=>{if(!a)bad('Sign in with a demo account first.',401);if(!roles.includes(a.role))bad('This action needs a different demo role.',403);return a;};
   const body=()=>req.json().catch(()=>bad('Invalid request.'));

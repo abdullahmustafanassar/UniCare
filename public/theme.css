@@ -20,6 +20,53 @@
   --action-hover:#135b81; --footer:#102b46;
 }
 :root {background:var(--page);color:var(--ink);}
+
+/* Account workspace: identity card, task tabs and contextual sidebar. */
+.uc-profile{padding-block:clamp(1.2rem,4vw,3.7rem)}
+.uc-profile-head{display:flex;align-items:center;justify-content:space-between;gap:1.15rem;
+ padding:clamp(1.1rem,3vw,2.1rem);min-height:10rem;background:
+ radial-gradient(ellipse at top right,var(--hero-halo),transparent 65%),var(--paper);
+ border:1px solid var(--line);border-radius:1rem}
+.uc-profile-identity{display:flex;align-items:center;gap:1rem;min-width:0}
+.uc-profile-avatar{width:clamp(58px,8vw,88px);aspect-ratio:1;display:grid;place-items:center;flex:none;
+ border-radius:50%;background:var(--badge);color:var(--badge-ink);border:2px solid var(--control);overflow:hidden;font-size:1.35rem;font-weight:800}
+.uc-profile-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.uc-profile-name{min-width:0;overflow-wrap:anywhere}
+.uc-profile-name h1{font-size:clamp(1.52rem,3.2vw,2.6rem);line-height:1.12;margin:.22rem 0}
+.uc-profile-name p:not(.eyebrow){color:var(--copy);font-size:.89rem;margin:.3rem 0 0}
+.uc-profile-head .actions{justify-content:flex-end;margin:0}
+.uc-profile-tabs{display:flex;gap:clamp(.15rem,1vw,.75rem);flex-wrap:wrap;
+ border-bottom:1px solid var(--line);margin:1rem 0 1.2rem}
+.uc-profile-tabs button{appearance:none;border:0;border-bottom:3px solid transparent;background:none;border-radius:.35rem .35rem 0 0;
+ color:var(--copy);cursor:pointer;font:inherit;font-size:.92rem;font-weight:750;padding:.67rem .7rem;margin-bottom:-1px}
+.uc-profile-tabs button:hover,.uc-profile-tabs button[aria-selected=true]{color:var(--blue-dark);background:var(--badge)}
+.uc-profile-tabs button[aria-selected=true]{border-bottom-color:var(--blue-dark)}
+.uc-profile-tabs button:focus-visible,.uc-profile-tabpanel:focus-visible{outline:2px solid var(--blue-dark);outline-offset:2px}
+.uc-profile-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,.34fr);gap:1rem;align-items:start}
+.uc-profile-main,.uc-profile-side{min-width:0}
+.uc-profile-tabpanel,.uc-profile-side{display:grid;gap:1rem}
+.uc-profile-tabpanel[hidden]{display:none}
+.uc-profile .panel{min-width:0}
+.uc-profile .panel h2{font-size:1.35rem;line-height:1.2;margin:.1rem 0 .7rem}
+.uc-profile .panel h3{margin:1rem 0 .5rem}
+.uc-profile .panel dl{margin:.9rem 0 0}
+.uc-profile-side .profile-facts{grid-template-columns:1fr}
+.uc-profile-side .panel h3{margin:0}
+.uc-profile-edit{border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}
+.uc-profile-edit summary{cursor:pointer;font-weight:750;color:var(--blue-dark)}
+.uc-profile-edit form{margin-top:.85rem}
+.uc-profile-tools{display:grid;justify-items:start}
+.uc-profile-tools .ghost{padding-inline:0;text-align:start}
+.uc-profile-affiliations{list-style:none;margin:.7rem 0;padding:0;display:grid;gap:.45rem}
+.uc-profile-affiliations li{display:grid;gap:.2rem;padding:.65rem .85rem;background:var(--badge);border-radius:.5rem}
+.uc-profile-affiliations small,.uc-profile-affiliations li span{color:var(--copy)}
+@media(max-width:800px){
+ .uc-profile-layout{grid-template-columns:minmax(0,1fr)}
+ .uc-profile-head{align-items:flex-start;flex-direction:column}
+ .uc-profile-head .actions{justify-content:flex-start}
+}
+@media(max-width:390px){.uc-profile-tabs button{padding-inline:.5rem;font-size:.84rem}}
+
 body {position:relative;isolation:isolate;min-height:100vh;}
 .uc-background {
   position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;
@@ -187,3 +234,46 @@ main:has(.uc-journey-band) + .site-footer {margin-top:0}
 @media(max-width:1060px) and (min-width:741px){.dash-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dash-feed{grid-template-columns:1fr}}
 @media(max-width:680px){.dash-charts,.dash-feed{grid-template-columns:1fr}.dash-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.dash-heading{display:grid;align-items:start}.dash-refresh{justify-items:start}.dash-donut-layout{grid-template-columns:minmax(85px,112px) minmax(0,1fr)}}
+
+/* Minia-inspired admin top bar, drawn with UniCare colors and custom controls. */
+.cms-top{position:sticky;top:0;z-index:10;min-width:0;display:grid;grid-template-columns:196px 42px minmax(9rem,22rem) 1fr;gap:.66rem;align-items:center;padding:0 1.5rem;min-height:64px}
+.crm-top-brand{display:flex;align-items:center;width:max-content;max-width:100%}
+.crm-top-brand img{width:116px;max-width:100%;height:auto}
+.crm-top-button,.cms-top a.crm-top-button{display:grid;place-items:center;width:40px;height:40px;flex:none;padding:0;background:transparent;border:0;border-radius:.55rem;color:var(--ink);cursor:pointer}
+.crm-top-button:hover,.crm-account summary:hover,.cms-top a.crm-top-button:hover{background:var(--badge);color:var(--blue-dark)}
+.crm-top-button svg,.crm-top-search svg,.crm-account summary>svg{width:20px;height:20px}
+.crm-top-button[hidden]{display:none}
+.crm-top-search{display:grid;grid-template-columns:minmax(0,1fr) 2.35rem;gap:.2rem;align-items:center;padding:.2rem;background:var(--field);border:1px solid var(--line);border-radius:.65rem}
+.crm-top-search input{min-width:0;width:100%;height:34px;border:0;border-radius:.4rem;padding:0 .65rem;background:transparent}
+.crm-top-search button{display:grid;place-items:center;padding:0;height:34px;border:0;border-radius:.4rem;background:var(--blue);color:white;cursor:pointer}
+.crm-top-tools{display:flex;justify-content:flex-end;align-items:center;gap:.24rem;min-width:0}
+.crm-top-button.crm-mobile-search{display:none}
+.crm-account{position:relative;margin-left:.35rem}
+.crm-account summary{list-style:none;display:flex;align-items:center;gap:.55rem;padding:.28rem .55rem;border-radius:.55rem}
+.crm-account summary::-webkit-details-marker{display:none}
+.crm-avatar{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:50%;background:var(--badge);color:var(--blue-dark);font-size:.8rem;font-weight:850}
+.crm-account-label{display:grid;max-width:9.5rem;line-height:1.24}
+.crm-account-label b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.83rem}
+.crm-account-label small{color:var(--copy);font-size:.7rem}
+.crm-account summary>svg{width:15px;height:15px;flex:none}
+.crm-account-menu{position:absolute;inset-inline-end:0;top:calc(100% + .55rem);min-width:11rem;background:var(--paper);border:1px solid var(--line);border-radius:.65rem;padding:.35rem;box-shadow:0 12px 25px #0003;z-index:2}
+.cms-top .crm-account-menu :is(a,button){display:block;width:100%;background:transparent;border:0;color:var(--ink);padding:.5rem .7rem;text-align:start;text-decoration:none;white-space:nowrap;cursor:pointer;border-radius:.4rem;font:inherit}
+.cms-top .crm-account-menu :is(a,button):hover{background:var(--badge)}
+.cms-top .crm-account-menu .crm-site-alt{display:none}
+.crm-quick-search{display:grid;gap:.5rem}
+.crm-quick-search input{max-width:100%}
+.crm-search-matches{margin-top:.35rem;max-height:44dvh;overflow:auto}
+.crm-search-matches .cms-section:hover{background:var(--badge);color:var(--badge-ink)}
+@media(min-width:741px){.cms-shell-compact{grid-template-columns:0 minmax(0,1fr)}.cms-shell-compact .cms-side{visibility:hidden;overflow:hidden;padding:0;border:0}.cms-shell-compact .cms-top{grid-template-columns:116px 42px minmax(9rem,22rem) 1fr}}
+@media(max-width:960px){.cms-top{grid-template-columns:150px 42px minmax(8rem,19rem) 1fr}.crm-account-label{display:none}}
+@media(max-width:740px){.cms-top{grid-template-columns: minmax(0,1fr) 36px auto;gap:.25rem;padding:.45rem .7rem;min-height:56px}.crm-nav-trigger{grid-column:2}.crm-top-brand img{width:90px}.crm-top-search{display:none}.crm-top-button.crm-mobile-search{display:grid}.crm-top-tools{gap:.05rem}.crm-top-button,.cms-top a.crm-top-button{width:35px;height:37px}.crm-account{margin-left:.15rem}.crm-account summary{padding:.2rem}.cms-top .crm-account-menu .crm-site-alt{display:block}.crm-top-tools .crm-site-link{display:none}}
+@media(max-width:350px){.crm-account summary>svg{display:none}}
+#dash-news{scroll-margin-top:5rem}
+.dash-feed{align-items:stretch}
+.dash-news{display:flex;flex-direction:column}
+.dash-news .dash-pagination{margin-top:auto}
+.dash-news-photo{width:100%;height:clamp(152px,21vw,270px);object-fit:cover;display:block;border-radius:.7rem;margin:.1rem 0 .8rem;background:var(--line)}
+.dash-news-figure{margin:0 0 .7rem}
+.dash-news-photo{margin-bottom:0}
+.dash-news-figure figcaption{color:var(--copy);font-size:.7rem;padding-top:.25rem}
+.dash-news-figure figcaption a{color:var(--blue-dark)}
