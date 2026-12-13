@@ -81,9 +81,15 @@ for(let i=0;i<4;i++){
 }
 assert.equal(receiptCalls.filter(x=>x===safe.email).length,3);
 assert.equal(receiptCalls.filter(x=>x==='info@unicareegy.com').length,4);
+const banner=readFileSync('public/unicare-email-header.png');
+assert.equal(banner.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+assert.equal(banner.readUInt32BE(16),1200);
+assert.equal(banner.readUInt32BE(20),444);
+assert.ok(banner.byteLength<120_000);
 for(const tmpl of [contactEmailTemplate(safe),customerConfirmationTemplate()]){
- assert.match(tmpl.html,/logo-on-navy\.png/);
- assert.match(tmpl.html,/unicare-email-banner-art\.png/);
+ assert.match(tmpl.html,/alt="UniCare — Find Care in One Place" src="https:\/\/www\.unicareegy\.com\/unicare-email-header\.png"/);
+ assert.match(tmpl.html,/<h1[^>]*>[^<]+<\/h1>/);
+ assert.doesNotMatch(tmpl.html,/unicare-email-banner-art\.png/);
  assert.match(tmpl.html,/unicare-email-social\.png/);
  assert.match(tmpl.html,/© \d{4} UniCare Egypt/);
 }

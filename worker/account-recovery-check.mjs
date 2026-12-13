@@ -35,7 +35,8 @@ const handler=createRecoveryHandler({clock:()=>now,delay:async()=>{},fetcher:asy
  assert.match(init.headers['idempotency-key'],/^unicare-recovery-[a-f0-9-]{36}$/);
  const obj=JSON.parse(init.body);
  assert.equal(obj.from,'UniCare <info@unicareegy.com>');assert.equal(obj.to.length,1);
- assert.match(obj.html,/UniCare Egypt/);assert.match(obj.text,/expires in 10 minutes/);
+ assert.match(obj.html,/UniCare Egypt/);assert.match(obj.html,/unicare-email-header\.png/);
+ assert.match(obj.html,/Find Care in One Place/);assert.match(obj.text,/expires in 10 minutes/);
  if(fail)return new Response('',{status:401});
  mail.push({...obj,code:obj.text.match(/^\d{8}$/m)[0]});return Response.json({id:'sent'});
 }});
