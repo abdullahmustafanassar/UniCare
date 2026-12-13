@@ -282,3 +282,45 @@ main:has(.uc-journey-band) + .site-footer {margin-top:0}
 .dash-news-photo{margin-bottom:0}
 .dash-news-figure figcaption{color:var(--copy);font-size:.7rem;padding-top:.25rem}
 .dash-news-figure figcaption a{color:var(--blue-dark)}
+
+/* Flat CMS navigation and the same site-wide UniCare particle backdrop. */
+.cms-shell{background:transparent}
+.cms-work{background:radial-gradient(ellipse at top,var(--hero-halo-soft),transparent 36rem)}
+.cms-side{padding:1rem .65rem;background:var(--header)}
+.crm-flat-nav{display:grid;gap:.8rem}
+.crm-nav-group{min-width:0}
+.crm-nav-label{margin:.25rem 0 .3rem;padding:0 .65rem;color:var(--copy);font-size:.69rem;font-weight:800;text-transform:uppercase;letter-spacing:.085em}
+.crm-flat-nav .crm-nav-link{display:grid;grid-template-columns:1.2rem minmax(0,1fr);align-items:center;gap:.62rem;margin:.08rem 0;padding:.52rem .65rem;min-height:2.38rem;border-radius:.43rem;background:transparent;color:var(--copy);line-height:1.25;font-size:.875rem}
+.crm-nav-link svg{display:block;width:1.12rem;height:1.12rem;color:var(--blue-dark)}
+.crm-flat-nav .crm-nav-link:is(:hover,[aria-current=page]){color:var(--ink);background:var(--badge)}
+.crm-flat-nav .crm-nav-link[aria-current=page]{box-shadow:inset 3px 0 0 var(--blue-dark);font-weight:800}
+.crm-flat-nav .crm-nav-link:focus-visible{outline:2px solid var(--blue-dark);outline-offset:1px}
+@media(min-width:741px){.cms-side .crm-flat-nav{position:sticky;top:4.65rem;max-height:calc(100dvh - 5.2rem);overflow:auto;scrollbar-width:thin;padding:.12rem}}
+dialog:has(.crm-flat-nav) .crm-flat-nav{margin-top:.7rem}
+
+/* CRM data grid: centered alignment, clear hierarchy and themed states. */
+.crm-table-scroll{border-radius:12px;scrollbar-color:var(--control) var(--paper);overflow:auto}
+.crm-table-scroll table{text-align:center;border-collapse:separate;border-spacing:0}
+.crm-table-scroll caption{text-align:start;padding:12px 16px;background:var(--paper);font-size:.91rem;font-weight:750;border-bottom:1px solid var(--line)}
+.crm-table-scroll :is(td,th){vertical-align:middle;text-align:center;padding:13px 12px;line-height:1.42}
+.crm-table-scroll :is(td,th):first-child{width:2.8rem;min-width:2.8rem;padding-inline:.65rem}
+.crm-table-scroll tr:has(> td[colspan]) > td{width:auto;padding:22px 12px;color:var(--copy)}
+.crm-table-scroll thead th{background:var(--pale);font-size:.82rem;font-weight:750;white-space:normal}
+.crm-table-scroll th button{display:inline-flex;justify-content:center;align-items:center;gap:.35rem;min-height:30px;padding:.15rem .4rem;text-align:center;border-radius:5px}
+.crm-table-scroll th button span{color:var(--blue-dark);flex:none;font-size:.79rem}
+.crm-table-scroll th button:hover,.crm-table-scroll th[aria-sort=ascending] button,.crm-table-scroll th[aria-sort=descending] button{background:var(--badge);color:var(--blue-dark)}
+.crm-table-scroll tbody tr:nth-child(even)>*{background:color-mix(in srgb,var(--paper) 84%,var(--pale))}
+.crm-table-scroll tbody tr:hover>*,.crm-table-scroll tbody tr:focus-within>*{background:color-mix(in srgb,var(--paper) 68%,var(--pale))}
+.crm-table-scroll tbody tr:has(.crm-select-row:checked)>*{background:color-mix(in srgb,var(--paper) 68%,var(--badge))}
+.crm-table-scroll tbody tr:last-child>*{border-bottom:0}
+.crm-table-scroll :is(td,th) input[type=checkbox]{vertical-align:middle;margin:0;accent-color:var(--blue)}
+.crm-table .crm-row-actions{justify-content:center;min-width:7rem}
+.crm-table .crm-row-actions button{min-height:34px;padding:.35rem .7rem;border-radius:7px;font-size:.84rem}
+.crm-table-pages .secondary{padding:.35rem .65rem;min-height:35px;border-radius:7px}
+.crm-table-pages .crm-page{font-variant-numeric:tabular-nums;padding-inline:.3rem}
+.crm-table :is(button,input,select,.crm-table-scroll):focus-visible{outline:2px solid var(--blue-dark);outline-offset:2px}
+@media(max-width:540px){.crm-table-scroll :is(td,th){padding:10px 9px}.crm-table-actions{gap:6px}.crm-table-pages nav{gap:6px}}
+.crm-table-scroll thead th:not(:first-child){min-width:4.6rem}
+.crm-table-scroll thead th button{overflow-wrap:normal;word-break:normal}
+.crm-table[data-crm-table="article"] .crm-table-scroll tbody td:nth-child(4){min-width:5.5rem}
+.crm-table[data-crm-table="article"] .crm-table-scroll tbody td:nth-child(5){white-space:nowrap}

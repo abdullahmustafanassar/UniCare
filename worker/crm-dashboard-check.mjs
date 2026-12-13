@@ -54,3 +54,21 @@ assert.match(markup,/href="\/article\/A12"/);
 assert.doesNotMatch(markup,/\sstyle=/);
 assert.match(dashboardMarkup(null,[],true),/temporarily unavailable/);
 console.log('CRM dashboard: authorization, privacy, Cairo appointment window, chart rollups and safe markup passed.');
+
+const manage=async (fields,active,origin='https://unicare.test',cookie=admin)=>worker.fetch(
+ new Request('https://unicare.test/api/cms',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},
+ body:JSON.stringify({kind:'crm-news',id:'qa-news-slide',active,fields})}),env);
+const draft={title:'A sample announcement',tag:'Editor QA',copy:'Verified in an isolated test database.',photo:'A04',cta:'Review booking',section:'claim'};
+assert.equal((await manage(draft,true,'https://untrusted.test')).status,403);
+assert.equal((await manage(draft,true,'https://unicare.test',await login('demo-patient',env.UNICARE_TEST_PASSWORD))).status,403);
+assert.equal((await manage({...draft,photo:'https://invalid.test/image.png'},true)).status,400);
+assert.equal((await manage({...draft,section:'logout'},true)).status,400);
+assert.equal((await manage(draft,true)).status,200);
+const listed=(await (await request('/api/cms?kind=crm-news',admin)).json()).rows.find(r=>r.id==='qa-news-slide');
+assert.equal(listed.image,'/blog-photos/A04.webp');
+assert.equal(listed.active,true);
+assert((await (await request(path,admin)).json()).news.some(n=>n.title===draft.title));
+assert.equal((await manage(draft,false)).status,200);
+assert(!(await (await request(path,admin)).json()).news.some(n=>n.title===draft.title));
+assert.equal((await (await request('/api/catalog')).json()).articles.some(n=>n.title===draft.title),false);
+console.log('Admin news editor: same-origin access only, validated photos/actions, publish and unpublish passed.');

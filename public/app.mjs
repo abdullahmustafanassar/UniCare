@@ -335,14 +335,43 @@ const cmsFields={
  social:[['network','Platform',['Facebook','Instagram','LinkedIn','YouTube','X','TikTok']],['url','Official HTTPS profile URL']],
  article:[['title','Article title'],['category','Category'],['summary','Summary','long'],['body','Article body','long'],['source','Reference URL']]
 };
-const cmsKinds=[['facility','Hospitals & clinics'],['doctor','Doctors'],['account','Patients, doctors & users'],['insurer','Insurers'],['page','Website pages'],['social','Social links'],['article','Blog articles'],['contact','Contact requests'],['audit','Audit log'],['claim','Reservation and claim status'],['calendar','Doctor calendars'],['manager','Facility manager accounts']];
+const cmsGroups=[
+ ['Workspace',[['dashboard','Dashboard','dashboard'],['claim','Reservations & claims','receipt'],['calendar','Doctor calendars','calendar']]],
+ ['Care directory',[['facility','All care facilities','building'],['hospital','Hospitals','hospital'],['clinic','Clinics','clinic'],['lab','Labs','lab'],['doctor','Doctors','doctor'],['insurer','Insurers','shield']]],
+ ['Website',[['page','Website pages','page'],['article','Blog articles','book'],['crm-news','Dashboard news','article'],['social','Social links','share'],['contact','Sample contact requests','mail'],['site-tools','Website tools','website']]],
+ ['Accounts & oversight',[['account','All user accounts','users'],['patient-accounts','Patient accounts','patient'],['doctor-accounts','Doctor accounts','doctor'],['manager','Facility managers','manager'],['audit','Audit log','audit']]]
+];
+const cmsKinds=cmsGroups.flatMap(([,items])=>items);
+const cmsLabels=Object.fromEntries(cmsKinds.map(([id,label])=>[id,label]));
+const facilityFilter={hospital:'Hospital',clinic:'Clinic',lab:'Laboratory'};
+const accountFilter={'patient-accounts':'patient','doctor-accounts':'doctor',manager:'facility'};
+const getRecordKind=id=>Object.hasOwn(facilityFilter,id)?'facility':Object.hasOwn(accountFilter,id)?'account':id;
+const cmsNewsPhotos=[['A02','Printed pages'],['A04','Appointment calendar'],['A47','Writing in a notebook']];
+function websiteTools(){
+ return '<h1>Website tools</h1><div class="dash-feed">'+
+ panel('Public website','<p>Review changes in the same view visitors see.</p><div class="actions">'+link('Home','home','secondary')+link('Care directory','directory','secondary')+link('Medical blog','blog','secondary')+link('Contact page','contact','secondary')+'</div>')+
+ panel('Search visibility','<p>Check the public sitemap and crawler instructions.</p><div class="actions">'+link('XML sitemap','sitemap.xml','secondary')+link('Robots.txt','robots.txt','secondary')+'</div>')+'</div>';
+}
 function editor(kind,b){
+ if(kind==='crm-news'){
+  const photo=b?.image?.match(/^\/blog-photos\/(A\d+)\.webp$/)?.[1]??'A02';
+  const targets=[['facility','Care directory'],['claim','Reservations'],['article','Blog articles']];
+  return '<form id="cms-save" class="stack"><h3>'+(b?'Edit news slide':'New news slide')+'</h3>'+
+   field('Slide ID',inp('id',b?.id,'required maxlength="50"'+(b?' readonly':'')))+'<p class="hint">The dashboard shows the first eight active slides in Slide ID order.</p>'+
+   field('Category label',inp('tag',b?.tag,'required maxlength="40"'))+
+   field('Headline',inp('title',b?.title,'required maxlength="95"'))+
+   field('News text','<textarea name="copy" required maxlength="350">'+esc(b?.copy)+'</textarea>')+
+   field('Slide photo',sel('photo',cmsNewsPhotos.map(([id,name])=>opt(id,name,photo)).join('')))+
+   field('Button label',inp('cta',b?.cta,'maxlength="45"'))+
+   field('Button destination',sel('section',opt('','No button',b?.section)+targets.map(([id,name])=>opt(id,name,b?.section)).join('')))+
+   checkLine('active','Show on dashboard',b?.active??true)+'<button class="btn">Save news slide</button></form>';
+ }
  if(kind==='account'){
   if(!b)return '<p>Select a demo account to enable or disable it. Users create test accounts through registration.</p>';
   return (b.detail?profileCard(b.detail,true):'')+'<form id="cms-save" class="stack"><h3>Manage '+esc(b.username)+'</h3><p>Role: '+esc(b.role)+'</p><input type="hidden" name="id" value="'+esc(b.id)+'">'+checkLine('active','Account is active',!!b.active)+'<button class="btn">Save account status</button></form>';
  }
  if(!cmsFields[kind])return '<p>This view is read-only.</p>';
- const fields=cmsFields[kind].map(([k,label,type])=>type==='check'?checkLine(k,label,b?.[k]):field(label, type==='long'?'<textarea name="'+k+'" maxlength="3500">'+esc(b?.[k])+'</textarea>':Array.isArray(type)?sel(k,listOpt(type,b?.[k])):inp(k,b?.[k],type==='number'?'type="number" min="0" max="10000"':'maxlength="350"'))).join('');
+ const fields=cmsFields[kind].map(([k,label,type])=>type==='check'?checkLine(k,label,b?.[k]):field(label, type==='long'?'<textarea name="'+k+'" maxlength="3500">'+esc(b?.[k])+'</textarea>':Array.isArray(type)?sel(k,listOpt(type,b?.[k]??(kind==='facility'&&k==='type'?facilityFilter[cmsKind]:''))):inp(k,b?.[k],type==='number'?'type="number" min="0" max="10000"':'maxlength="350"'))).join('');
  return '<form id="cms-save" class="stack"><h3>'+(b?'Edit '+esc(b.id):'Create a record')+'</h3>'+field('Record ID',inp('id',b?.id,'required maxlength="50"'+(b?' readonly':'')))+fields+checkLine('active','Publish / active',b?.active??true)+'<button class="btn">Save to database</button></form>';
 }
 let cmsRows=[];
@@ -353,13 +382,14 @@ async function cms(){
   const data=await api('cms/dashboard').catch(()=>null);
   return cmsLayout(nav,dashboardMarkup(data,newestArticles(db.articles).slice(0,6),!data));
  }
- const current=cmsKind,special=['claim','calendar'].includes(current),manager=current==='manager';
- const {rows:items}=special?{rows:[]}:await api('cms?kind='+(manager?'account':current));
- const rows=manager?items.filter(x=>x.role==='facility'):items;
+ if(cmsKind==='site-tools')return cmsLayout(nav,websiteTools());
+ const current=cmsKind,kind=getRecordKind(current),special=['claim','calendar'].includes(current),manager=current==='manager';
+ const {rows:items}=special?{rows:[]}:await api('cms?kind='+kind);
+ const rows=facilityFilter[current]?items.filter(x=>x.type===facilityFilter[current]):accountFilter[current]?items.filter(x=>x.role===accountFilter[current]):items;
  cmsRows=rows;
  const title=x=>x.name||x.display||x.title||x.topic||x.event||x.id;
- const editable=!!cmsFields[current]||current==='account'||manager;
- const labels=Object.fromEntries(cmsKinds);
+ const creatable=!!cmsFields[kind]||kind==='crm-news';
+ const editable=creatable||kind==='account';
  const counts=[['Published facilities',db.facilities.length],['Listed doctors',db.doctors.length],['Published articles',db.articles.length]];
  const metrics=counts.map(([label,count])=>'<div><span>'+label+'</span><strong>'+count+'</strong></div>').join('');
  const state=x=>x.active?'Active':'Inactive';
@@ -374,21 +404,20 @@ async function cms(){
   social:[['Platform',x=>x.network],['Profile URL',x=>x.url],['Status',state]],
   contact:[['Request',x=>x.topic],['Received',x=>x.created],['Status',x=>x.status]],
   audit:[['Event',x=>x.event],['Date',x=>x.created?.slice(0,10)],['Time (UTC)',x=>x.created?.slice(11,19)]],
-  manager:[['Manager',x=>x.display],['Alias',x=>x.username],['Access',state]]
- }[current]||[];
- const archive=['facility','doctor','article','social'].includes(current)?current:null;
- const records=!special?crmTable(current,{label:labels[current],headers:columns.map(([name])=>name),archive,rows:rows.map((x,i)=>({
+  manager:[['Manager',x=>x.display],['Alias',x=>x.username],['Access',state]],
+  'crm-news':[['Headline',title],['Category',x=>x.tag],['Photo',x=>cmsNewsPhotos.find(([id])=>x.image==='/blog-photos/'+id+'.webp')?.[1]],['Destination',x=>cmsLabels[x.section]],['Status',state]]
+ }[manager?current:kind]||[];
+ const archive=['facility','doctor','article','social'].includes(kind)?kind:null;
+ const records=!special?crmTable(current,{label:cmsLabels[current],headers:columns.map(([name])=>name),archive,rows:rows.map((x,i)=>({
    id:x.id||'row-'+i,cells:columns.map(([,read])=>read(x)??unavailable),archivable:!!x.active,
    actions:editable&&x.role!=='admin'?button('Edit','cms-edit','data-id="'+esc(x.id)+'"','secondary'):''
  }))}):'';
- return cmsLayout(nav,'<h1>Workspace overview</h1><div class="cms-metrics">'+metrics+'</div><h2>'+esc(labels[cmsKind])+'</h2>'+(special?(current==='claim'?await reservationsPanel():await calendarPanel(db.doctors)):'<section class="panel crm-records"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(cmsFields[current]?button('New record','cms-new','','secondary'):manager?button('New manager','cms-manager-new','','secondary'):'')+'</div>'+records+'</section>'));
+ return cmsLayout(nav,'<h1>'+esc(cmsLabels[current])+'</h1><div class="cms-metrics">'+metrics+'</div>'+(special?(current==='claim'?await reservationsPanel():await calendarPanel(db.doctors)):'<section class="panel crm-records"><div class="head-row"><h3>Records ('+rows.length+')</h3>'+(creatable?button(kind==='crm-news'?'New slide':'New record','cms-new','','secondary'):manager?button('New manager','cms-manager-new','','secondary'):'')+'</div>'+records+'</section>'));
 }
 function cmsNavigation(){
- const groups=[['Directory',['facility','doctor','insurer']],['Publishing',['page','article','social']],['Administration',['account','contact','audit','claim','calendar','manager']]];
- const labels=Object.fromEntries(cmsKinds);
- const home=button('Dashboard','cms-kind','data-id="dashboard" aria-pressed="'+(cmsKind==='dashboard')+'"','cms-section dash-home');
- const menu=groups.map(([group,kinds])=>'<details open><summary>'+group+'</summary>'+kinds.map(id=>button(labels[id],'cms-kind','data-id="'+id+'" aria-pressed="'+(id===cmsKind)+'"','cms-section')).join('')+'</details>').join('');
- return '<nav aria-label="CMS sections">'+home+menu+'</nav>';
+ const menu=cmsGroups.map(([group,items])=>'<div class="crm-nav-group"><p class="crm-nav-label">'+esc(group)+'</p>'+items.map(([id,label,icon])=>
+  '<button type="button" class="cms-section crm-nav-link" data-action="cms-kind" data-id="'+id+'"'+(id===cmsKind?' aria-current="page"':'')+' title="'+esc(label)+'">'+crmIcon(icon)+'<span>'+esc(label)+'</span></button>').join('')+'</div>').join('');
+ return '<nav class="crm-flat-nav" aria-label="CMS sections">'+menu+'</nav>';
 }
 const crmIcon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+({
  menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -396,12 +425,30 @@ const crmIcon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
  website:'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c4 4.5 4 12.5 0 17M12 3.5c-4 4.5-4 12.5 0 17"/>',
  logout:'<path d="M11 20H5V4h6m-1 8h10m-4-4 4 4-4 4"/>',
  news:'<path d="M18 8a6 6 0 0 0-12 0c0 5-2 5-2 8h16c0-3-2-3-2-8m-8 11a2 2 0 0 0 4 0"/>',
- chevron:'<path d="m7 10 5 5 5-5"/>'
+ chevron:'<path d="m7 10 5 5 5-5"/>',
+ dashboard:'<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+ receipt:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6"/>',
+ calendar:'<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 10h16m-11 5h2m3 0h2"/>',
+ building:'<path d="M4 20h16m-14 0V8l12-4v16M9 11h1m3 0h1m-5 4h1m3 0h1"/>',
+ hospital:'<path d="M4 20h16M6 20V6h12v14m-6-11v6m-3-3h6"/>',
+ clinic:'<path d="M4 11h16M6 11v9h12v-9M3 11l2-6h14l2 6m-9 2v4m-2-2h4"/>',
+ lab:'<path d="M9 4h6m-5 0v6l-5 8a1.5 1.5 0 0 0 1 2h12a1.5 1.5 0 0 0 1-2l-5-8V4M8 14h8"/>',
+ doctor:'<path d="M5 4v6a4 4 0 0 0 8 0V4m-8 0h2m4 0h2m-4 10v2a3 3 0 0 0 6 0v-2"/><circle cx="17" cy="12" r="2"/>',
+ shield:'<path d="M12 3 5 6v5c0 4.3 3 7.5 7 10 4-2.5 7-5.7 7-10V6l-7-3Zm-3 9 2 2 4-4"/>',
+ page:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>',
+ book:'<path d="M12 6c-3-2-6-2-8-1v13c2-1 5-1 8 1 3-2 6-2 8-1V5c-2-1-5-1-8 1Zm0 0v13"/>',
+ article:'<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h3v4H8zm6 0h3m-3 4h3M8 16h9"/>',
+ share:'<circle cx="6" cy="12" r="2"/><circle cx="17" cy="6" r="2"/><circle cx="17" cy="18" r="2"/><path d="m8 11 7-4m-7 6 7 4"/>',
+ mail:'<rect x="4" y="6" width="16" height="12" rx="2"/><path d="m5 8 7 5 7-5"/>',
+ users:'<circle cx="10" cy="8" r="3"/><path d="M4 19v-2a6 6 0 0 1 12 0v2m0-14a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v1"/>',
+ patient:'<circle cx="10" cy="8" r="3"/><path d="M4 19v-2a6 6 0 0 1 12 0v2m3-12v6m-3-3h6"/>',
+ manager:'<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M9 8V5h6v3m-11 5h16m-9 0v3h2v-3"/>',
+ audit:'<rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5V3h6v2m-6 6h6m-6 4h6"/>'
 }[name]||'')+'</svg>';
 let cmsCollapsed=false;
 const cmsSearchResults=q=>{
  const s=String(q??'').trim().toLowerCase();
- return [['dashboard','Dashboard'],...cmsKinds].filter(row=>!s||row[1].toLowerCase().includes(s));
+ return cmsKinds.filter(row=>!s||row[1].toLowerCase().includes(s));
 };
 function cmsSearch(q=''){
  const suggestions=cmsSearchResults(q);
@@ -427,9 +474,9 @@ function cmsLayout(nav,content){
 }
 
 async function render(keepPublicFallback=false){
- const [r,id]=route(),t=++token;navRender(r);
+ const [r,id]=route(),t=++token,sidebarScroll=main.querySelector('.cms-side .crm-flat-nav')?.scrollTop??0;navRender(r);
  const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,'reset-password':resetPassword,register,profile,health,bookings:bookingsPage,cms};
- try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='cms'){initCrm(main);mountDashboard(main);}if(r==='home')animateInsights();if(r==='profile')mountAccountProfile(main);if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
+ try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;if(r==='cms'){initCrm(main);mountDashboard(main);const sidebar=main.querySelector('.cms-side .crm-flat-nav');if(sidebar){sidebar.scrollTop=sidebarScroll;const item=sidebar.querySelector('[aria-current=page]');if(item&&sidebar.clientHeight){const top=sidebar.getBoundingClientRect(),entry=item.getBoundingClientRect();sidebar.scrollTop+=entry.bottom>top.bottom?entry.bottom-top.bottom:entry.top<top.top?entry.top-top.top:0;}}}if(r==='home')animateInsights();if(r==='profile')mountAccountProfile(main);if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
  catch(e){if(t===token&&!keepPublicFallback)main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));}
 }
 function navigate(r){if(modal.open)modal.close();const to=pagePath(r);if(location.pathname+location.search===to)render();else location.assign(to);}
@@ -547,11 +594,11 @@ document.addEventListener('click',async e=>{
   if(a==='cms-search'){open('Go to a section',cmsSearch());modal.querySelector('input')?.focus();return;}
   if(a==='cms-news'){if(cmsKind!=='dashboard'){cmsKind='dashboard';await render();}const news=main.querySelector('#dash-news');news?.setAttribute('tabindex','-1');news?.focus();news?.scrollIntoView({block:'center'});return;}
   if(a==='cms-refresh'){el.disabled=true;await reload().catch(()=>{});await render();main.querySelector('[data-action=cms-refresh]')?.focus({preventScroll:true});return;}
-  if(a==='cms-kind'){if(modal.open)modal.close();cmsKind=id;cmsEditor=null;return render().then(()=>{const destination=main.querySelector('.cms-work h1');destination?.setAttribute('tabindex','-1');destination?.focus();});}
-  if(a==='cms-new'){if(cmsFields[cmsKind])openCrmEditor(cmsKind,null);return;}
+  if(a==='cms-kind'){if(!Object.hasOwn(cmsLabels,id))return;if(modal.open)modal.close();cmsKind=id;cmsEditor=null;return render().then(()=>{const destination=main.querySelector('.cms-work h1');destination?.setAttribute('tabindex','-1');destination?.focus();});}
+  if(a==='cms-new'){const kind=getRecordKind(cmsKind);if(cmsFields[kind]||kind==='crm-news')openCrmEditor(kind,null);return;}
   if(a==='cms-manager-new'){open('New facility manager',organizationSetup(),true);return;}
   if(a==='cms-edit'){
-   const current=cmsKind,kind=current==='manager'?'account':current;
+   const current=cmsKind,kind=getRecordKind(current);
    let record=cmsRows.find(x=>x.id===id);if(!record||record.role==='admin')return;
    if(kind==='account'&&['patient','doctor'].includes(record.role))record={...record,detail:await api('profile-detail?account='+encodeURIComponent(record.id))};
    if(cmsKind===current)openCrmEditor(kind,record);return;

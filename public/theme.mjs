@@ -12,7 +12,7 @@
     const reduced=matchMedia('(prefers-reduced-motion: reduce)');
     const hover=matchMedia('(any-hover: hover) and (any-pointer: fine)');
     let dots=[],w=1,h=1,frame=0,last=0,time=0,pen='',mx=0,my=0,px=0,py=0;
-    const active=()=>!reduced.matches&&!document.querySelector('.cms-shell');
+    const active=()=>!reduced.matches;
     const queue=()=>{if(ctx&&!frame&&!document.hidden)frame=requestAnimationFrame(draw)};
     const mod=(x,n)=>((x+8)%(n+16)+(n+16))%(n+16)-8;
     function draw(now){

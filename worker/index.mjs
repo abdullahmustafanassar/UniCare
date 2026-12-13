@@ -70,7 +70,7 @@ const accounts=[
 ];
 const sessionCookie=(v,age)=>'uc_session='+v+'; HttpOnly; Secure; SameSite=Strict; Path=/'+(age===undefined?'':'; Max-Age='+age);
 const SESSION_SECONDS=4*60*60, REMEMBER_SECONDS=30*24*60*60;
-const masters=['facility','doctor','insurer','article','page','social'];
+const masters=['facility','doctor','insurer','article','page','social','crm-news'];
 let seeded;
 function catalogSeed(){
  const a=initialProviders.map((p,i)=>({id:p.id,kind:'facility',data:{...p,...facilityDetails[p.id],active:true}}));
@@ -750,6 +750,16 @@ export default {async fetch(req,env){
     data={display:clean(src.display,75),facility:fac.id,specialty:clean(src.specialty,60),bio:clean(src.bio,350),account:clean(src.account,48)};
    }else if(kind==='insurer'){if(!['0','1','2'].includes(id))bad('Use one of the three sample plan IDs, 0, 1, or 2.');data={name:clean(src.name,85),plan:clean(src.plan,45)};}
    else if(kind==='article'){const link=clean(src.source,350);if(link&&!/^https:\/\/[^\s]+$/i.test(link))bad('Use an HTTPS source link.');data={title:clean(src.title,130),category:clean(src.category,60),summary:clean(src.summary,300),body:clean(src.body,3500),source:link,image:prev?.image,imageAlt:prev?.imageAlt};}
+   else if(kind==='crm-news'){
+    if(req.headers.get('origin')!==u.origin)bad('A same-origin request is required.',403);
+    const photo=clean(src.photo,8),section=clean(src.section,24),cta=clean(src.cta,45);
+    const allowed=['A02','A04','A47'];
+    if(!allowed.includes(photo)||((section||cta)&&(!['facility','claim','article'].includes(section)||!cta)))bad('Choose an available slide photo and provide both button fields, or leave them blank.');
+    const title=clean(src.title,95),tag=clean(src.tag,40),copy=clean(src.copy,350);
+    if(!title||!tag||!copy)bad('Enter a headline, category and news text.');
+    const alts={A02:'Hands hold printed pages for review',A04:'Hands write an appointment on a paper calendar',A47:'Hands write in an open notebook'};
+    data={title,tag,copy,section,cta,image:'/blog-photos/'+photo+'.webp',alt:alts[photo],source:blogPhotos[photo][1]};
+   }
    else if(kind==='social'){const name=clean(src.network,30),url=src.url?socialUrl(name,clean(src.url,350)):null;if(!Object.hasOwn(SOCIAL_HOSTS,name)||(!url&&b.active))bad('Enter the HTTPS URL of the official profile on the selected platform.');data={name,network:name,url:url??''};}
    else data={title:clean(src.title,120),body:clean(src.body,2500)};
    if(!['name','display','title'].some(k=>data[k]))bad('A name or title is required.');
