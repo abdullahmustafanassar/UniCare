@@ -523,5 +523,29 @@ export const articles = [
     "imageSource": "https://www.pexels.com/photo/close-up-shot-of-a-person-holding-a-papers-7972282/",
     "reviewedAt": "2026-12-13",
     "publishedAt": "2026-12-13"
+  },
+  {
+    "title": "Make a follow-up plan for test results",
+    "category": "Appointments",
+    "summary": "Agree on how results will arrive, who will explain them and when to check back.",
+    "body": "Before leaving the clinic or testing centre, ask when each report is expected and how you will receive it. If several tests were ordered, write down the expected date for each. Ask whether a message means the report is available or that a clinician has already reviewed it. Those can be two different steps.\n\nFind out who will explain the report and which official number or portal to use if the expected date passes. If it arrives without an explanation, ask whether the clinic will call or expects you to book a review. Confirm what to do if a report belongs to another clinic.\n\nKeep the test date and the agreed contact together. The CDC’s patient-question toolkit advises against assuming that no news means good news. The communication tip is general; your testing centre can tell you its own process and timetable.",
+    "source": "https://www.cdc.gov/health-literacy/pdf/gqgh-toolkit.pdf#page=15",
+    "imageAlt": "A person holds a smartphone while writing notes at a desk.",
+    "imageSource": "https://www.pexels.com/photo/top-view-of-a-man-holding-a-smartphone-and-writing-in-a-notebook-17794530/",
+    "image": "/blog-photos/A53.webp",
+    "reviewedAt": "2026-12-14",
+    "publishedAt": "2026-12-14"
+  },
+  {
+    "title": "Say the next step back in your own words",
+    "category": "Appointments",
+    "summary": "Before leaving, repeat what you understood so the care team can clarify anything you missed.",
+    "body": "If an appointment ends with several instructions, pick one important next step and say it back in your own words. Try: “I want to make sure I got this right. I should call the clinic on Tuesday to arrange the follow-up. Is that correct?” This gives the care team something specific to confirm or correct.\n\nIf your understanding differs from what the team intended, ask them to explain it another way. Then try again. You can ask for a written version if you want something to check later, or invite a support person to listen with your permission.\n\nThe US Agency for Healthcare Research and Quality calls this technique teach-back. It checks whether an explanation was clear, not whether the patient passed a test. You can ask to try it even if the clinician doesn’t use that term.",
+    "source": "https://www.ahrq.gov/patient-safety/reports/engage/teachback.html",
+    "imageAlt": "A gloved hand writes on paper clipped to a board.",
+    "imageSource": "https://www.pexels.com/photo/close-up-of-gloved-hand-writing-on-clipboard-39901223/",
+    "image": "/blog-photos/A54.webp",
+    "reviewedAt": "2026-12-14",
+    "publishedAt": "2026-12-14"
   }
 ];
