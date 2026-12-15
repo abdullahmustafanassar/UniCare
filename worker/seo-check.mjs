@@ -76,6 +76,19 @@ for(const path of [...expectedPaths,'/cms','/profile','/health','/login','/regis
  assert.ok(html.includes('name="robots" content="'+(indexable?'index,follow':'noindex,nofollow')+'"'),path);
  if(indexable)assert.ok(html.includes('rel="canonical" href="'+liveOrigin+path+'"'),path);
 }
+for(const path of ['/login','/register','/reset-password','/profile','/health','/bookings','/cms','/ar/login','/ar/profile','/ar/health','/ar/bookings','/ar/reset-password']){
+ const privatePage=await rendered(path);
+ assert.equal(privatePage.status,200,path);
+ assert.equal(privatePage.headers.get('cache-control'),'private, no-store',path);
+ assert.equal(privatePage.headers.get('x-frame-options'),'DENY',path);
+ assert.match(privatePage.headers.get('content-security-policy'),/frame-ancestors 'none'/,path);
+}
+for(const path of ['/ar/cms','/ar/profile/']){
+ const redirect=await rendered(path);
+ assert.equal(redirect.status,308,path);
+ assert.equal(redirect.headers.get('cache-control'),'private, no-store',path);
+}
+assert.equal((await rendered('/')).headers.get('cache-control'),'no-cache');
 const arHome=await rendered('/ar/');
 assert.equal(arHome.headers.get('content-language'),'ar');
 const arHtml=await arHome.text();

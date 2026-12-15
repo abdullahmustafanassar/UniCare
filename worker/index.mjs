@@ -403,6 +403,7 @@ async function approvedArticles(db){
 }
 
 const HTML_HEADERS={'content-type':'text/html; charset=utf-8','x-robots-tag':'noindex, nofollow','cache-control':'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"};
+const PRIVATE_PAGES=new Set(["/login","/register","/reset-password","/profile","/health","/bookings","/cms"]);
 async function sitePage(u,env){
  const assets=env.ASSETS??(typeof ASSETS==='undefined'?{}:ASSETS);
  const raw=u.pathname,arabic=isArabicPath(raw);
@@ -429,8 +430,8 @@ async function sitePage(u,env){
  const found=path.match(/^\/(facility|doctor|article)\/([A-Za-z0-9_-]{1,64})$/);
  if(found&&['facility','doctor'].includes(found[1])&&isVolumeFixture(found[2]))return new Response('Page not found.',{status:404,headers:{'x-robots-tag':'noindex','cache-control':'no-store'}});
  if(!found&&!Object.hasOwn(PAGE_META,path))return new Response('Page not found.',{status:404,headers:{'x-robots-tag':'noindex'}});
- if(arabic&&(path==='/cms'||found?.[1]==='article'))return new Response(null,{status:308,headers:{location:path+u.search,'x-robots-tag':'noindex'}});
- if(arabic&&raw!==ucareLocaleHref(path,'ar'))return new Response(null,{status:308,headers:{location:ucareLocaleHref(path,'ar')+u.search}});
+ if(arabic&&(path==='/cms'||found?.[1]==='article'))return new Response(null,{status:308,headers:{location:path+u.search,'x-robots-tag':'noindex',...(PRIVATE_PAGES.has(path)?{'cache-control':'private, no-store'}:{})}});
+ if(arabic&&raw!==ucareLocaleHref(path,'ar'))return new Response(null,{status:308,headers:{location:ucareLocaleHref(path,'ar')+u.search,...(PRIVATE_PAGES.has(path)?{'cache-control':'private, no-store'}:{})}});
  const db=env.DB,origin=env.PRODUCTION===true?canonicalOrigin:u.origin,canonical=origin+ucareLocaleHref(path,arabic?'ar':'en'),ogType=found?.[1]==='article'?'article':'website';
  let [heading,description]=PAGE_META[path]??['UniCare directory listing','Explore fictional provider details and patient resources.'];
  let status=200,content='',social=[],reviewedArticle=false,blogReady=false;
@@ -498,6 +499,11 @@ async function sitePage(u,env){
  if(arabic)template=ucArabicFooterAndNav(template).replace('<html lang="en"','<html lang="ar" dir="rtl"');
  const html=template.replace(/%%([A-Z_]+)%%/g,(_,k)=>values[k]??'');
  const headers={...HTML_HEADERS,"content-language":arabic?"ar":"en","x-robots-tag":indexable?"index, follow":"noindex, nofollow"};
+ if(PRIVATE_PAGES.has(path)){
+   headers['cache-control']='private, no-store';
+   headers['content-security-policy']=HTML_HEADERS['content-security-policy'].replace("frame-ancestors 'self'","frame-ancestors 'none'");
+   headers['x-frame-options']='DENY';
+ }
  if(path==='/contact'&&production&&env.CONTACT_READY===true){
    headers['content-security-policy']=HTML_HEADERS['content-security-policy']
      .replace("script-src 'self'","script-src 'self' https://challenges.cloudflare.com")
