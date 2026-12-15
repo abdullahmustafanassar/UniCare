@@ -108,6 +108,7 @@ export async function handle(input) {
   const req = new Request(url,input);
   const incoming=new URL(input.url);
   const PRODUCTION=process.env.VERCEL_ENV==='production' && (incoming.pathname!=='/api/unicare' || incoming.searchParams.has('__uc_path'));
+  if (url.pathname==='/api/profile-files'||url.pathname.startsWith('/api/profile-files/')) return Response.json({error:'Not found.'},{status:404,headers:{'cache-control':'no-store','x-robots-tag':'noindex, nofollow'}});
   if (url.pathname==='/api/contact-email') return contactHandler(req);
   if (url.pathname==='/sitemap.xml') {
     // Search engine reads must never migrate, seed or rotate database state.

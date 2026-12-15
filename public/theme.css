@@ -382,3 +382,9 @@ dialog:has(.crm-flat-nav) .crm-flat-nav{margin-top:.7rem}
   inline-size: 1.5rem;
   block-size: 1.5rem;
 }
+
+[data-profile-files] fieldset[hidden]{display:none}
+[data-profile-files] fieldset{min-inline-size:0;border:0;padding:0;margin:0;}
+[data-profile-files] legend{font-weight:700;margin-block-end:.75rem;}
+[data-profile-files] form{margin-block:1rem;}
+[data-profile-files] input,[data-profile-files] select{max-inline-size:100%;}

@@ -1,0 +1,69 @@
+const pfCopy={
+ en:{title:'Private document upload',fixture:'Upload test PDFs only. Do not upload medical records or identity documents.',template:'Download a test PDF',pick:'1. Choose up to five test PDFs',visit:'Attended visit reference (leave blank to upload to your own profile)',next:'Continue',review:'2. Categorize and review files',back:'Back',save:'Upload batch',category:'Category for',categories:['Visit report','Lab report','Identity document','Credential','Other document'],saved:'Test files saved.',error:'The batch could not be saved. Check the files and your upload permission.',limit:'Choose one to five test PDFs no larger than 2 KB each.',mine:'Your files',empty:'No test files uploaded.',refresh:'Refresh files',perm:'Care-team upload permission',permHint:'Choose who may upload reports for an attended visit. This does not give them access to download your files.',visitRequired:'Attended visit reference',doctor:'Doctor',facility:'Hospital or clinic',grant:'Allow uploads',revoke:'Revoke permission',permissionSaved:'Upload permission updated.'},
+ ar:{title:'رفع المستندات الخاصة',fixture:'ارفع ملفات PDF التجريبية فقط. لا ترفع تقارير طبية أو مستندات هوية.',template:'تنزيل ملف PDF تجريبي',pick:'١. اختر ما يصل إلى خمسة ملفات تجريبية',visit:'مرجع الزيارة المكتملة (اتركه فارغًا للرفع إلى ملفك)',next:'متابعة',review:'٢. تصنيف الملفات ومراجعتها',back:'رجوع',save:'رفع الملفات',category:'تصنيف ملف',categories:['تقرير زيارة','نتيجة مختبر','مستند هوية','مستند مهني','مستند آخر'],saved:'تم حفظ الملفات التجريبية.',error:'تعذّر حفظ الملفات. تحقّق من الملفات وإذن الرفع.',limit:'اختر من ملف واحد إلى خمسة ملفات تجريبية، بحد أقصى ٢ كيلوبايت لكل ملف.',mine:'ملفاتك',empty:'لم تُرفع ملفات تجريبية بعد.',refresh:'تحديث الملفات',perm:'إذن الرفع لفريق الرعاية',permHint:'اختر من يمكنه رفع تقارير زيارة مكتملة. لا يمنحه هذا الإذن حق تنزيل ملفاتك.',visitRequired:'مرجع الزيارة المكتملة',doctor:'الطبيب',facility:'المستشفى أو العيادة',grant:'السماح بالرفع',revoke:'إلغاء الإذن',permissionSaved:'تم تحديث إذن الرفع.'}
+};
+const pfCategories=['report','lab','identity','credential','other'];
+export function profileFilesMarkup(role,locale){
+ const t=pfCopy[locale]??pfCopy.en;
+ const care=['doctor','facility'].includes(role);
+ return '<article class="panel" data-profile-files data-role="'+(care?'care':role==='patient'?'patient':'self')+'"><h2>'+t.title+'</h2><p>'+t.fixture+'</p>'+
+ '<p><a href="/api/profile-files/template" download>'+t.template+'</a></p>'+
+ '<form data-pf-form class="stack"><fieldset data-pf-step="1"><legend>'+t.pick+'</legend><input type="file" accept=".pdf,application/pdf" multiple required aria-label="'+t.pick+'">'+
+ (care?'<label class="field"><span>'+t.visit+'</span><input name="visit" autocomplete="off" maxlength="64" list="pf-visits"></label>':'')+
+ '<button class="btn" type="button" data-pf-next>'+t.next+'</button></fieldset>'+
+ '<fieldset data-pf-step="2" hidden><legend tabindex="-1">'+t.review+'</legend><div data-pf-review class="stack"></div>'+
+ '<div class="actions"><button type="button" class="secondary" data-pf-back>'+t.back+'</button><button type="submit" class="btn">'+t.save+'</button></div></fieldset></form>'+
+ (role==='patient'?'<form data-pf-grant class="stack"><h3>'+t.perm+'</h3><p>'+t.permHint+'</p><label class="field"><span>'+t.visitRequired+'</span><input required name="visit" maxlength="64" autocomplete="off" list="pf-visits"></label>'+
+ '<label class="field"><span>'+t.perm+'</span><select name="role"><option value="doctor">'+t.doctor+'</option><option value="facility">'+t.facility+'</option></select></label><div class="actions"><button type="submit" class="secondary" value="grant">'+t.grant+'</button><button type="submit" class="secondary" value="revoke">'+t.revoke+'</button></div></form>':'')+
+ '<datalist id="pf-visits"></datalist><p role="status" aria-live="polite" data-pf-status></p><h3>'+t.mine+'</h3><button type="button" class="secondary" data-pf-refresh>'+t.refresh+'</button><ul data-pf-files></ul></article>';
+}
+export function mountProfileFiles(root,api,locale){
+ const el=root.querySelector('[data-profile-files]');if(!el)return;
+ const t=pfCopy[locale]??pfCopy.en;
+ const form=el.querySelector('[data-pf-form]'),file=form.querySelector('[type=file]'),steps=[...form.querySelectorAll('fieldset')],review=form.querySelector('[data-pf-review]'),status=el.querySelector('[data-pf-status]'),list=el.querySelector('[data-pf-files]');
+ let picked=[];
+ const say=text=>{status.textContent=text;};
+ const visit=()=>form.elements.visit?.value.trim()||'';
+ const step=n=>{steps.forEach((field,i)=>{field.hidden=i!==n;field.disabled=i!==n;});(n===1?steps[1].querySelector('legend'):file).focus();};
+ async function refresh(){
+  const {items,visits}=await api('profile-files');list.replaceChildren();
+  const suggested=el.querySelector('#pf-visits');suggested.replaceChildren();
+  for(const id of visits){const opt=document.createElement('option');opt.value=id;suggested.append(opt);}
+  if(!items.length){const row=document.createElement('li');row.textContent=t.empty;list.append(row);}
+  for(const item of items){
+   const li=document.createElement('li'),link=document.createElement('a');
+   link.href='/api/profile-files/download?id='+encodeURIComponent(item.id);
+   link.textContent=item.name;li.append(link,document.createTextNode(' · '+(t.categories[pfCategories.indexOf(item.category)]??t.categories.at(-1))));list.append(li);
+  }
+ }
+ const load=()=>refresh().catch(()=>say(t.error));
+ el.querySelector('[data-pf-refresh]').addEventListener('click',load);
+ form.querySelector('[data-pf-next]').addEventListener('click',()=>{
+  picked=[...file.files];
+  if(!picked.length||picked.length>5||picked.some(f=>f.size>2048||!f.name.toLowerCase().endsWith('.pdf'))){say(t.limit);file.focus();return;}
+  say('');review.replaceChildren();
+  for(const f of picked){
+   const label=document.createElement('label'),span=document.createElement('span'),select=document.createElement('select');
+   label.className='field';span.textContent=t.category+' '+f.name;
+   for(const [i,k] of pfCategories.entries())if(!visit()||i<2){const o=document.createElement('option');o.value=k;o.textContent=t.categories[i];select.append(o);}
+   label.append(span,select);review.append(label);
+  }
+  step(1);
+ });
+ form.querySelector('[data-pf-back]').addEventListener('click',()=>step(0));
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();if(steps[1].hidden||steps[1].disabled)return;
+  const selections=[...review.querySelectorAll('select')].map(x=>x.value),target=visit();steps[1].disabled=true;
+  try{
+   const files=await Promise.all(picked.map(async (f,i)=>({name:'sample-'+(i+1)+'.pdf',category:selections[i],data:btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer())))})));
+   await api('profile-files',{files,...(target?{visit:target}:{})});
+   form.reset();picked=[];review.replaceChildren();step(0);say(t.saved);await load();
+  }catch{steps[1].disabled=false;say(t.error);}
+ });
+ const grants=el.querySelector('[data-pf-grant]');
+ grants?.addEventListener('submit',async e=>{
+  e.preventDefault();if(!e.submitter?.value)return;
+  try{await api('profile-files/grant',{visit:grants.elements.visit.value.trim(),role:grants.elements.role.value,allow:e.submitter.value==='grant'});say(t.permissionSaved);}catch{say(t.error);}
+ });
+ load();
+}
