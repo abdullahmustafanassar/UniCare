@@ -1,0 +1,124 @@
+/* Document pilot: isolated loopback Worker and synthetic PDFs only. No production path. */
+export const profileFileEnabled=(req,env)=>{
+ const u=new URL(req.url);
+ return env.PRODUCTION!==true&&env.PROFILE_FILES_PREVIEW===true&&!!env.PROFILE_FILES_BUCKET&&
+  ['localhost','127.0.0.1','[::1]'].includes(u.hostname);
+};
+const pfKinds=new Set(['report','lab','identity','credential','other']);
+const pfUuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const pfVisit=/^[A-Za-z0-9_-]{1,64}$/;
+const pfHeaders={'cache-control':'private, no-store','x-robots-tag':'noindex, nofollow','x-content-type-options':'nosniff'};
+const pfJson=(data,status=200)=>Response.json(data,{status,headers:pfHeaders});
+const pfFail=(message,status=400)=>{throw Object.assign(new Error(message),{code:status});};
+const pfText=new TextEncoder();
+function pfSample(){
+ const stream='BT /F1 18 Tf 40 110 Td (UniCare synthetic upload fixture) Tj ET';
+ const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 150] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Length '+stream.length+' >>\nstream\n'+stream+'\nendstream'];
+ let pdf='%PDF-1.4\n';const offsets=[];
+ objects.forEach((x,i)=>{offsets.push(pdf.length);pdf+=(i+1)+' 0 obj\n'+x+'\nendobj\n';});
+ const at=pdf.length;
+ return pdf+'xref\n0 6\n0000000000 65535 f \n'+offsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+at+'\n%%EOF\n';
+}
+const pfFixture=pfSample(),pfEncoded=btoa(pfFixture);
+// Staff are scoped to the specific visit, current provider affiliation, and an explicit patient grant.
+const pfVisitSql=`SELECT b.id,b.patient,b.state,
+ json_extract(b.data,'$.doctor') AS doctor,
+ json_extract(b.data,'$.facility') AS facility,
+ json_extract(d.data,'$.account') AS clinician
+ FROM bookings b JOIN accounts p ON b.patient=p.id AND p.role='patient' AND p.active=1
+ JOIN records d ON d.kind='doctor' AND d.id=json_extract(b.data,'$.doctor') AND json_extract(d.data,'$.active')=1
+ JOIN records f ON f.kind='facility' AND f.id=json_extract(b.data,'$.facility') AND json_extract(f.data,'$.active')=1
+ WHERE b.state='Attended' AND b.id NOT GLOB 'qa-live-*' AND b.patient NOT GLOB 'qa-live-*'`;
+const pfGrantId=(visit,role)=>visit+'-'+role;
+const pfGrant=(db,visit,role)=>db.prepare("SELECT data FROM records WHERE kind='profile-file-grant' AND id=?").bind(pfGrantId(visit,role)).first();
+async function pfTarget(db,actor,visit){
+ if(!visit)return actor.id;
+ if(!['doctor','facility'].includes(actor.role)||!pfVisit.test(visit))pfFail('A permitted patient visit is required.',403);
+ const row=await db.prepare(pfVisitSql+' AND b.id=?').bind(visit).first();
+ if(!row)pfFail('A permitted patient visit is required.',403);
+ const eligible=actor.role==='doctor'?row.clinician===actor.id:
+  !!await db.prepare("SELECT 1 FROM records WHERE kind='manager' AND id=? AND json_extract(data,'$.facility')=?").bind(actor.id,row.facility).first();
+ const g=await pfGrant(db,visit,actor.role),grant=g?JSON.parse(g.data):null;
+ if(!eligible||grant?.patient!==row.patient||grant.scope!==(actor.role==='doctor'?actor.id:row.facility)||grant.expires<=Date.now())pfFail('A permitted patient visit is required.',403);
+ return row.patient;
+}
+async function pfBody(req){
+ // Do not rely on a caller-supplied Content-Length. The synthetic fixture fits in a bounded JSON batch.
+ if(req.headers.get('content-type')?.split(';')[0]!=='application/json'||!req.body)pfFail('Choose a sample file batch.');
+ const reader=req.body.getReader();let chunks=[],n=0;
+ while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;
+  if(n>12000){await reader.cancel();pfFail('Sample batch is too large.',413);}
+  chunks.push(value);
+ }
+ const bytes=new Uint8Array(n);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+ try{const payload=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));if(!payload||typeof payload!=='object'||Array.isArray(payload))throw Error();return payload;}catch{pfFail('Invalid sample batch.');}
+}
+export async function profileFiles(req,{db,actor,env,reauth}){
+ if(!profileFileEnabled(req,env))return pfJson({error:'Not found.'},404);
+ const u=new URL(req.url),bucket=env.PROFILE_FILES_BUCKET,m=req.method;
+ if(!actor)pfFail('Sign in to manage profile documents.',401);
+ if(m==='POST'&&req.headers.get('origin')!==u.origin)pfFail('Cross-site request rejected.',403);
+ const note=(event,subject)=>db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').bind(crypto.randomUUID(),actor.id,event,subject,new Date().toISOString());
+ const kind=u.pathname.split('/').at(-1);
+ if(m==='GET'&&kind==='template')return new Response(pfFixture,{headers:{...pfHeaders,'content-type':'application/pdf','content-disposition':'attachment; filename="unicare-synthetic.pdf"'}});
+ if(m==='POST'&&kind==='grant'){
+  const b=await pfBody(req);
+  if(actor.role!=='patient'||typeof b.visit!=='string'||!pfVisit.test(b.visit)||!['doctor','facility'].includes(b.role)||typeof b.allow!=='boolean')pfFail('Only the patient can manage visit upload permission.',403);
+  const row=await db.prepare(pfVisitSql+' AND b.id=?').bind(b.visit).first();
+  if(!row||row.patient!==actor.id)pfFail('Visit is unavailable.',404);
+  const id=pfGrantId(row.id,b.role),scope=b.role==='doctor'?row.clinician:row.facility;
+  if(b.allow&&!scope)pfFail('A linked care team is required.',409);
+  const op=b.allow?
+   db.prepare("INSERT INTO records VALUES ('profile-file-grant',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data").bind(id,JSON.stringify({patient:actor.id,scope,expires:Date.now()+30*86400000})):
+   db.prepare("DELETE FROM records WHERE kind='profile-file-grant' AND id=?").bind(id);
+  await db.batch([op,note(b.allow?'document upload permission granted':'document upload permission revoked',row.id)]);
+  return pfJson({ok:true});
+ }
+ if(m==='GET'&&kind==='download'){
+  const id=u.searchParams.get('id');
+  if(!pfUuid.test(id??''))pfFail('Document not found.',404);
+  const row=await db.prepare("SELECT data FROM records WHERE kind='profile-file' AND id=? AND json_extract(data,'$.owner')=?").bind(id,actor.id).first();
+  if(!row)pfFail('Document not found.',404);
+  const item=await bucket.get('synthetic/'+id);
+  if(!item)pfFail('Document unavailable.',410);
+  await note('sample profile document downloaded',id).run();
+  return new Response(item.body,{headers:{...pfHeaders,'content-type':'application/pdf','content-disposition':'attachment; filename="unicare-synthetic.pdf"'}});
+ }
+ if(m==='GET'&&kind==='profile-files'){
+  const docs=await db.prepare("SELECT id,data FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=? ORDER BY json_extract(data,'$.created') DESC,id DESC LIMIT 50").bind(actor.id).all();
+  let visits=[];
+  if(actor.role==='patient'){
+   const rows=await db.prepare(pfVisitSql+' AND b.patient=? ORDER BY b.id LIMIT 50').bind(actor.id).all();
+   visits=rows.results.map(r=>r.id);
+  }else if(['doctor','facility'].includes(actor.role)){
+   const rows=await db.prepare(pfVisitSql+` AND EXISTS(
+    SELECT 1 FROM records g WHERE g.kind='profile-file-grant' AND g.id=b.id||'-'||?
+    AND json_extract(g.data,'$.patient')=b.patient AND json_extract(g.data,'$.expires')>?
+    AND json_extract(g.data,'$.scope')=${actor.role==='doctor'?"json_extract(d.data,'$.account')":"f.id"}
+   ) AND `+(actor.role==='doctor'?"json_extract(d.data,'$.account')=?":"f.id=(SELECT json_extract(data,'$.facility') FROM records WHERE kind='manager' AND id=?)")+' ORDER BY b.id LIMIT 50').bind(actor.role,Date.now(),actor.id).all();
+   visits=rows.results.map(r=>r.id);
+  }
+  return pfJson({visits,items:docs.results.map(r=>{const {name,category,created}=JSON.parse(r.data);return {id:r.id,name,category,created};})});
+ }
+ if(m!=='POST'||kind!=='profile-files')return pfJson({error:'Not found.'},404);
+ const b=await pfBody(req);
+ if(b.visit!==undefined&&(typeof b.visit!=='string'||!b.visit||!pfVisit.test(b.visit)))pfFail('Invalid visit reference.');
+ const target=await pfTarget(db,actor,b.visit);
+ if(!Array.isArray(b.files)||b.files.length<1||b.files.length>5||
+  b.files.some(f=>!f||f.data!==pfEncoded||!pfKinds.has(f.category)||(b.visit&&!['report','lab'].includes(f.category))||
+   typeof f.name!=='string'||!/^sample[-a-z0-9_]{0,35}\.pdf$/i.test(f.name)))pfFail('Only 1–5 unchanged synthetic PDFs named sample*.pdf are accepted.');
+ const count=await db.prepare("SELECT count(*) AS n FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=?").bind(target).first();
+ if(count.n+b.files.length>50)pfFail('This test profile has reached its file limit.',409);
+ const ids=b.files.map(()=>crypto.randomUUID()),written=[];
+ try{
+  for(const id of ids){await bucket.put('synthetic/'+id,pfText.encode(pfFixture),{httpMetadata:{contentType:'application/pdf'}});written.push(id);}
+  const current=await reauth();
+  if(current?.id!==actor.id||current.role!==actor.role||await pfTarget(db,current,b.visit)!==target)pfFail('Upload permission is no longer available.',403);
+  const now=new Date().toISOString();
+  await db.batch(b.files.flatMap((f,i)=>[
+   db.prepare("INSERT INTO records VALUES ('profile-file',?,?)").bind(ids[i],JSON.stringify({owner:target,by:actor.id,name:f.name,category:f.category,created:now})),
+   note('sample profile document uploaded',ids[i])
+  ]));
+ }catch(e){await Promise.allSettled(written.map(id=>bucket.delete('synthetic/'+id)));if(Number.isInteger(e.code))throw e;pfFail('Test file storage is unavailable.',503);}
+ return pfJson({saved:ids.length},201);
+}

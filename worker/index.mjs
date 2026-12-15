@@ -1,3 +1,4 @@
+import {profileFileEnabled,profileFiles} from './profile-files.mjs';
 import {isArabicPath, stripLocalePath, ucareLocaleHref, ucLanguageSwitch, ucArabicFooterAndNav, ucArabicIndexedPaths, ucArabicMetadata} from '../public/locale.mjs';
 import {handleAccountRecovery} from './account-recovery.mjs';
 import {providers as initialProviders,plans as initialPlans} from '../public/engine.mjs';
@@ -510,6 +511,7 @@ export default {async fetch(req,env){
  if(!path.startsWith('/api/')){return sitePage(u,env);}
  if(path==='/api/template'&&m==='GET'){const k=u.searchParams.get('kind');if(!Object.hasOwn(template,k))return json({error:'Template not found.'},404);return new Response(template[k],{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="unicare-demo-'+k+'.txt"','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow'}});}
  try{
+  if((path==='/api/profile-files'||path.startsWith('/api/profile-files/'))&&!profileFileEnabled(req,env))return json({error:'Not found.'},404);
   if(!env.DB)return json({error:'Database binding is unavailable.'},503);
   if(!['GET','POST'].includes(m))bad('Method not allowed.',405);
   if(m==='POST'&&req.headers.get('origin')&&req.headers.get('origin')!==u.origin)bad('Cross-site request rejected.',403);
@@ -517,6 +519,7 @@ export default {async fetch(req,env){
   const db=env.DB;
   if(!seeded)seeded=seed(db,env).then(()=>migrateProfiles(db)).then(()=>migrateCrmNews(db)).catch(e=>{seeded=null;throw e});await seeded;
   const a=await auth(db,req);
+  if(path==='/api/profile-files'||path.startsWith('/api/profile-files/'))return await profileFiles(req,{db,actor:a,env,reauth:()=>auth(db,req)});
   const require=(...roles)=>{if(!a)bad('Sign in with a demo account first.',401);if(!roles.includes(a.role))bad('This action needs a different demo role.',403);return a;};
   const body=()=>req.json().catch(()=>bad('Invalid request.'));
   if(path==='/api/password-recovery')return await handleAccountRecovery(req,{db,actor:a,hashPassword:hash,production:env.PRODUCTION,config:env.ACCOUNT_RECOVERY});
@@ -684,9 +687,9 @@ export default {async fetch(req,env){
    }
   }
   if(path==='/api/profile'&&m==='GET'){
-   require('patient','doctor','admin','insurer','facility');const d=await db.prepare('SELECT id,name,template,created FROM documents WHERE account=? ORDER BY created DESC').bind(a.id).all();
+   if(!a)bad('Sign in to view your profile.',401);const d=await db.prepare('SELECT id,name,template,created FROM documents WHERE account=? ORDER BY created DESC').bind(a.id).all();
    const doctors=a.role==='doctor'?(await list(db,'doctor')).filter(x=>x.account===a.id):[];
-   return json({user:safeUser(a),documents:d.results,doctors,syntheticId:a.id==='demo-patient'?'UC-DEMO-0001':null});
+   return json({user:safeUser(a),documents:d.results,doctors,documentPilot:profileFileEnabled(req,env),syntheticId:a.id==='demo-patient'?'UC-DEMO-0001':null});
   }
   if(path==='/api/consent'&&m==='POST'){require('patient');const b=await body();await db.prepare('UPDATE accounts SET lookup=? WHERE id=?').bind(b.allow===true?1:0,a.id).run();await audit(db,a,'lookup consent changed',a.id);return json({ok:true});}
   if(path==='/api/lookup'&&m==='POST'){

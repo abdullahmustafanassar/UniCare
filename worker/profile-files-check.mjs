@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFile} from 'node:fs/promises';
+import worker from '../dist/server/index.js';
+import {handle} from '../api/unicare.mjs';
+
+const d=new DatabaseSync(':memory:');
+d.exec(await readFile('drizzle/0000_unicare.sql','utf8'));
+const statements=(sql,params=[])=>({bind:(...a)=>statements(sql,a),async first(){return d.prepare(sql).get(...params)},async all(){return {results:d.prepare(sql).all(...params)}},execute(){return {meta:d.prepare(sql).run(...params)}},async run(){return this.execute();}});
+const DB={prepare:statements,async batch(batch){
+ d.exec('BEGIN');try{const result=batch.map(s=>s.execute());d.exec('COMMIT');return result;}catch(e){d.exec('ROLLBACK');throw e;}
+}};
+const objects=new Map();let failAfter=-1,putCalls=0,afterPut;
+const bucket={async get(k){return objects.has(k)?{body:objects.get(k)}:null;},async put(k,b){if(failAfter===putCalls++)throw Error();objects.set(k,b);await afterPut?.();},async delete(k){objects.delete(k);}};
+const env={DB,PROFILE_FILES_PREVIEW:true,PROFILE_FILES_BUCKET:bucket};
+const base='http://127.0.0.1:8100',prefix='/api/profile-files';
+const actor=(id,role)=>{
+ d.prepare('INSERT INTO accounts(id,username,role,display,salt,secret) VALUES (?,?,?,?,?,?)').run(id,id,role,'Synthetic '+id,'-', '-');
+ const token=crypto.randomUUID();
+ return crypto.subtle.digest('SHA-256',new TextEncoder().encode(token)).then(bytes=>{
+  d.prepare('INSERT INTO sessions VALUES (?,?,?)').run(Buffer.from(bytes).toString('hex'),id,Date.now()+60000);
+  return 'uc_session='+token;
+ });
+};
+const req=(path,c,body,origin=base,cfg=env,host=base)=>worker.fetch(new Request(host+path,
+ {method:body===undefined?'GET':'POST',headers:{...(c?{cookie:c}:{}),'content-type':'application/json',origin},body:body===undefined?undefined:JSON.stringify(body)}),cfg);
+const status=async(n,...args)=>{const r=await req(...args);assert.equal(r.status,n,r.status!==n?await r.text():undefined);return r;};
+assert.equal((await handle(new Request('https://www.unicareegy.com'+prefix))).status,404);
+await status(404,prefix,null,undefined,base,{...env,PRODUCTION:true,DB:null});
+await status(404,prefix,null,undefined,base,env,'https://preview.example.test');
+await status(404,prefix,null,undefined,base,{...env,PROFILE_FILES_BUCKET:null,DB:null});
+await status(401,prefix);
+const [patient,other,doctor,facility,employee,admin,insurer,stranger]=await Promise.all([
+ ['pfpatient','patient'],['pfother','patient'],['pfdoctor','doctor'],['pffacility','facility'],['pfemployee','employee'],['pfadmin','admin'],['pfinsurer','insurer'],['pfstranger','facility']
+].map(a=>actor(...a)));
+const put=d.prepare('INSERT INTO records VALUES (?,?,?)');
+put.run('doctor','PFD',JSON.stringify({active:true,account:'pfdoctor',facility:'PFF'}));
+put.run('facility','PFF',JSON.stringify({active:true}));
+put.run('manager','pffacility',JSON.stringify({facility:'PFF'}));
+d.prepare('INSERT INTO slots VALUES (?,?,?,?)').run('pfslot','PFD','2025-11-01','10:00');
+d.prepare('INSERT INTO bookings VALUES (?,?,?,?,?)').run('pfvisit','pfpatient','pfslot','Attended',JSON.stringify({doctor:'PFD',facility:'PFF'}));
+const pdf=await (await status(200,prefix+'/template',patient)).arrayBuffer(),sample=Buffer.from(pdf).toString('base64');
+assert.equal(Buffer.from(pdf).subarray(0,5).toString(),'%PDF-');
+const files=[{name:'sample-first.pdf',category:'report',data:sample},{name:'sample-second.pdf',category:'lab',data:sample}];
+const body={files},delegated={...body,visit:'pfvisit'},grant={visit:'pfvisit',role:'doctor',allow:true};
+const listed=async c=>(await (await status(200,prefix,c)).json());
+assert.deepEqual((await listed(patient)).visits,['pfvisit']);
+assert.deepEqual((await listed(doctor)).visits,[]);
+await status(403,prefix,doctor,delegated);
+await status(403,prefix,insurer,delegated);
+await status(403,prefix,patient,body,'https://external.example');
+await status(404,prefix+'/grant',other,grant);
+await status(403,prefix+'/grant',admin,grant);
+for(const c of [patient,other,doctor,facility,employee,admin,insurer])await status(201,prefix,c,body);
+assert.equal((await listed(employee)).items.length,2);
+assert.equal((await (await status(200,'/api/profile',employee)).json()).documentPilot,true);
+await status(400,prefix,patient,{files:[{...files[0],data:btoa('Unrecognized file')}]});
+await status(400,prefix,patient,{files:[{...files[0],name:'unsafe.pdf'}]});
+await status(413,prefix,patient,{files:[{...files[0],data:'x'.repeat(14000)}]});
+await status(200,prefix+'/grant',patient,grant);
+assert.deepEqual((await listed(doctor)).visits,['pfvisit']);
+await status(201,prefix,doctor,delegated);
+await status(400,prefix,doctor,{visit:'pfvisit',files:[{...files[0],category:'credential'}]});
+await status(403,prefix,facility,delegated);
+await status(200,prefix+'/grant',patient,{...grant,role:'facility'});
+await status(201,prefix,facility,delegated);
+await status(403,prefix,stranger,delegated);
+const docs=(await listed(patient)).items;assert.equal(docs.length,6);
+assert.equal((await listed(doctor)).items.length,2);
+assert.equal((await listed(admin)).items.length,2);
+assert.deepEqual(Object.keys(docs[0]).sort(),['category','created','id','name']);
+const key=prefix+'/download?id='+docs[0].id;
+await status(404,key,doctor);await status(404,key,admin);await status(404,key,other);
+const download=await status(200,key,patient);
+assert.match(download.headers.get('cache-control'),/no-store/);
+assert.match(download.headers.get('content-disposition'),/^attachment/);
+assert.deepEqual(Buffer.from(await download.arrayBuffer()),Buffer.from(pdf));
+await status(200,prefix+'/grant',patient,{...grant,allow:false});
+await status(403,prefix,doctor,delegated);assert.deepEqual((await listed(doctor)).visits,[]);
+const before=objects.size;
+failAfter=putCalls+1;
+await status(503,prefix,patient,body);
+assert.equal(objects.size,before);assert.equal((await listed(patient)).items.length,6);
+await status(200,prefix+'/grant',patient,grant);
+afterPut=async()=>{d.prepare("DELETE FROM records WHERE kind='profile-file-grant' AND id='pfvisit-doctor'").run();};
+await status(403,prefix,doctor,delegated);
+assert.equal(objects.size,before);assert.equal((await listed(patient)).items.length,6);
+afterPut=null;
+assert.equal(d.prepare("SELECT count(*) AS n FROM audit WHERE event='sample profile document uploaded'").get().n,objects.size);
+console.log('Private R2 fixture: production gate, all profile roles, explicit visit grants, cross-account isolation, exact PDFs, bounded batch, audit, and failure cleanup passed.');

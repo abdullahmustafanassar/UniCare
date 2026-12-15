@@ -1,3 +1,4 @@
+import {profileFilesMarkup,mountProfileFiles} from './profile-files.mjs';
 import {isArabicPath, stripLocalePath, ucareLocaleHref, translateUI, ucLocalizeDom, ucArabicMetadata} from './locale.mjs';
 import {enquiryMarkup,setupEnquiry} from './contact.mjs';
 import {regions,specs} from './engine.mjs';
@@ -246,7 +247,8 @@ async function profile(){
  const initials=p.user.display.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase();
  const identity=portrait?img(portrait,'','width="96" height="96"'):('<span aria-hidden="true">'+esc(initials)+'</span>');
  const menu=[['overview','Overview']];
- if(detail)menu.push(['about','About'],['documents','Reports & documents']);
+ if(detail)menu.push(['about','About']);
+ if(detail||p.documentPilot)menu.push(['documents','Reports & documents']);
  if(patient)menu.push(['coverage','Insurance']);
  if(doctor)menu.push(['availability','Availability']);
  if(role==='facility')menu.push(['network','Network & pricing']);
@@ -263,8 +265,9 @@ async function profile(){
   const sensitive={allergies:profileLabels.allergies,medicines:profileLabels.medicines,history:profileLabels.history};
   about='<article class="panel"><h2>Profile details</h2>'+profileFacts(detail.values,facts)+(patient?'<h3>Sample health summary</h3>'+profileFacts(detail.values,sensitive):'')+
   (doctor?'<h3>Clinical affiliations</h3>'+(detail.affiliations.length?'<ul class="uc-profile-affiliations">'+detail.affiliations.map(x=>'<li><strong>'+esc(x.specialty)+'</strong><span>'+esc(x.facility)+'</span><small>Next available: '+esc(x.next)+'</small></li>').join('')+'</ul>':msg('No linked directory listing.')):'')+profileEdit(detail)+'</article>';
-  workspace+=accountPanel('about',about)+accountPanel('documents',profileDocuments(detail,role));
+  workspace+=accountPanel('about',about);
  }
+ if(detail||p.documentPilot)workspace+=accountPanel('documents',(p.documentPilot?profileFilesMarkup(role,uiLocale):'')+(detail?profileDocuments(detail,role):''));
  if(patient){
   const insurance=detail.coverage?profileFacts(detail.coverage,benefitLabels):msg('No insurance company or plan assigned.');
   workspace+=accountPanel('coverage','<article class="panel"><h2>Assigned insurance</h2>'+insurance+'<p class="hint">Sample benefits only. Booking checks your assignment for the appointment date and facility network.</p></article>'+
@@ -502,7 +505,7 @@ function cmsLayout(nav,content){
 async function render(keepPublicFallback=false){
  const [r,id]=route(),t=++token,sidebarScroll=main.querySelector('.cms-side .crm-flat-nav')?.scrollTop??0;navRender(r);
  const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,'reset-password':resetPassword,register,profile,health,bookings:bookingsPage,cms};
- try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;localize(main);if(r==='cms'){initCrm(main);mountDashboard(main);const sidebar=main.querySelector('.cms-side .crm-flat-nav');if(sidebar){sidebar.scrollTop=sidebarScroll;const item=sidebar.querySelector('[aria-current=page]');if(item&&sidebar.clientHeight){const top=sidebar.getBoundingClientRect(),entry=item.getBoundingClientRect();sidebar.scrollTop+=entry.bottom>top.bottom?entry.bottom-top.bottom:entry.top<top.top?entry.top-top.top:0;}}}if(r==='home')animateInsights();if(r==='profile')mountAccountProfile(main);if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
+ try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;localize(main);if(r==='cms'){initCrm(main);mountDashboard(main);const sidebar=main.querySelector('.cms-side .crm-flat-nav');if(sidebar){sidebar.scrollTop=sidebarScroll;const item=sidebar.querySelector('[aria-current=page]');if(item&&sidebar.clientHeight){const top=sidebar.getBoundingClientRect(),entry=item.getBoundingClientRect();sidebar.scrollTop+=entry.bottom>top.bottom?entry.bottom-top.bottom:entry.top<top.top?entry.top-top.top:0;}}}if(r==='home')animateInsights();if(r==='profile'){mountAccountProfile(main);mountProfileFiles(main,api,uiLocale);}if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
  catch(e){if(t===token&&!keepPublicFallback){main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));localize(main);}}
 }
 function navigate(r){if(modal.open)modal.close();const to=pagePath(r);if(location.pathname+location.search===to)render();else location.assign(to);}
