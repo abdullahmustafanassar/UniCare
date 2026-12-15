@@ -1,4 +1,4 @@
-import {profileFileEnabled,profileFiles} from './profile-files.mjs';
+import {maintainProfileFileFixtures,profileFileEnabled,profileFiles} from './profile-files.mjs';
 import {isArabicPath, stripLocalePath, ucareLocaleHref, ucLanguageSwitch, ucArabicFooterAndNav, ucArabicIndexedPaths, ucArabicMetadata} from '../public/locale.mjs';
 import {handleAccountRecovery} from './account-recovery.mjs';
 import {providers as initialProviders,plans as initialPlans} from '../public/engine.mjs';
@@ -512,7 +512,7 @@ async function sitePage(u,env){
  return new Response(html,{status,headers});
 }
 
-export default {async fetch(req,env){
+export default {async scheduled(_event,env){await maintainProfileFileFixtures(env);},async fetch(req,env){
  const u=new URL(req.url), path=u.pathname,m=req.method;
  if(!path.startsWith('/api/')){return sitePage(u,env);}
  if(path==='/api/template'&&m==='GET'){const k=u.searchParams.get('kind');if(!Object.hasOwn(template,k))return json({error:'Template not found.'},404);return new Response(template[k],{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="unicare-demo-'+k+'.txt"','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow'}});}
