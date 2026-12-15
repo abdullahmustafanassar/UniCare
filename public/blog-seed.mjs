@@ -547,5 +547,29 @@ export const articles = [
     "image": "/blog-photos/A54.webp",
     "reviewedAt": "2026-12-14",
     "publishedAt": "2026-12-14"
+  },
+  {
+    "title": "Ask for an interpreter before your appointment",
+    "category": "Appointments",
+    "summary": "Tell the clinic which language you prefer and confirm how an interpreter would join.",
+    "body": "When booking, tell the clinic the language you are most comfortable using for medical questions. If regional dialect matters, say so. You could ask: “I can handle check-in in English, but I would like to discuss my care in Arabic. Can you arrange a medical interpreter for this visit?” Ask early rather than assuming staff will be available on the day.\n\nConfirm whether the interpreter would join in person, by phone or by video. Ask the clinic what it can arrange for your specific appointment, whether you need to do anything before arriving and whether there is a charge. If you are bringing someone for support, you can still ask for an interpreter, especially if you would prefer to discuss private questions without asking that person to translate.\n\nAt the visit, tell the care team if you cannot hear or understand clearly. Ask for unfamiliar terms to be explained in plain language. Before leaving, ask how to get help in your preferred language if you have a follow-up question. The linked guide is from the United States; interpreter arrangements and fees in Egypt vary by clinic, so confirm directly.",
+    "source": "https://medlineplus.gov/talkingwithyourdoctor.html",
+    "imageAlt": "Two adults seated indoors talking face to face.",
+    "imageSource": "https://www.pexels.com/photo/a-woman-talking-to-her-doctor-4266930/",
+    "image": "/blog-photos/A55.webp",
+    "reviewedAt": "2026-12-15",
+    "publishedAt": "2026-12-15"
+  },
+  {
+    "title": "Prepare a one-page health history for a new clinician",
+    "category": "Appointments",
+    "summary": "Put key dates, past procedures and allergies in a short note you can refer to during the visit.",
+    "body": "Start with the reason for the appointment and what has changed. If timing matters, add a short timeline: when you first noticed the change, what happened next and how it affects your day. If you do not remember an exact date, mark it as approximate rather than guessing.\n\nBelow the timeline, note the past or ongoing conditions and procedures you want to discuss, and any known allergies or previous reactions. If a family history is relevant to your visit, note what you know and leave anything uncertain clearly marked. Keep a separate, current list of medications and supplements to show the clinician.\n\nYour note is a memory aid, not a replacement for reports or your official health record. Ask the clinic whether it has its own medical history form and which existing reports it needs. Keep your summary private until you share it with your care team. For future visits, put the date on the note so you know whether it is still current.",
+    "source": "https://medlineplus.gov/ency/patientinstructions/000860.htm",
+    "imageAlt": "A hand writes in an open notebook beside a phone.",
+    "imageSource": "https://www.pexels.com/photo/person-writing-on-a-notebook-5196810/",
+    "image": "/blog-photos/A56.webp",
+    "reviewedAt": "2026-12-15",
+    "publishedAt": "2026-12-15"
   }
 ];
