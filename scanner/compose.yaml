@@ -1,0 +1,37 @@
+services:
+  clamd:
+    image: ${CLAMAV_IMAGE:?Specify reviewed official clamav/clamav image by digest}
+    environment:
+      TZ: UTC
+      FRESHCLAM_CHECKS: 12
+    volumes:
+      - clam-socket:/run/clamav
+      - clam-signatures:/var/lib/clamav
+      - ./clamd.conf:/etc/clamav/clamd.conf:ro
+    networks: [signature-egress]
+  scanner:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:?Specify reviewed official node image by digest}
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - clam-socket:/run/clamav:ro
+    secrets: [scanner_token,scanner_tls_key,scanner_tls_cert]
+    networks: [scanner-private]
+networks:
+  signature-egress: {}
+  scanner-private:
+    internal: true
+volumes:
+  clam-socket: {}
+  clam-signatures: {}
+secrets:
+  scanner_token:
+    file: ${SCANNER_TOKEN_FILE:?Set secure secret file path}
+  scanner_tls_key:
+    file: ${SCANNER_TLS_KEY_FILE:?Set secure secret file path}
+  scanner_tls_cert:
+    file: ${SCANNER_TLS_CERT_FILE:?Set TLS certificate path}
