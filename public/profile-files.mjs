@@ -1,6 +1,6 @@
 const pfCopy={
- en:{title:'Private document upload',fixture:'Upload test PDFs only. Do not upload medical records or identity documents.',template:'Download a test PDF',pick:'1. Choose up to five test PDFs',visit:'Attended visit reference (leave blank to upload to your own profile)',next:'Continue',review:'2. Categorize and review files',back:'Back',save:'Upload batch',category:'Category for',categories:['Visit report','Lab report','Identity document','Credential','Other document'],saved:'Test files saved.',error:'The batch could not be saved. Check the files and your upload permission.',limit:'Choose one to five test PDFs no larger than 2 KB each.',mine:'Your files',empty:'No test files uploaded.',refresh:'Refresh files',perm:'Care-team upload permission',permHint:'Choose who may upload reports for an attended visit. This does not give them access to download your files.',visitRequired:'Attended visit reference',doctor:'Doctor',facility:'Hospital or clinic',grant:'Allow uploads',revoke:'Revoke permission',permissionSaved:'Upload permission updated.'},
- ar:{title:'رفع المستندات الخاصة',fixture:'ارفع ملفات PDF التجريبية فقط. لا ترفع تقارير طبية أو مستندات هوية.',template:'تنزيل ملف PDF تجريبي',pick:'١. اختر ما يصل إلى خمسة ملفات تجريبية',visit:'مرجع الزيارة المكتملة (اتركه فارغًا للرفع إلى ملفك)',next:'متابعة',review:'٢. تصنيف الملفات ومراجعتها',back:'رجوع',save:'رفع الملفات',category:'تصنيف ملف',categories:['تقرير زيارة','نتيجة مختبر','مستند هوية','مستند مهني','مستند آخر'],saved:'تم حفظ الملفات التجريبية.',error:'تعذّر حفظ الملفات. تحقّق من الملفات وإذن الرفع.',limit:'اختر من ملف واحد إلى خمسة ملفات تجريبية، بحد أقصى ٢ كيلوبايت لكل ملف.',mine:'ملفاتك',empty:'لم تُرفع ملفات تجريبية بعد.',refresh:'تحديث الملفات',perm:'إذن الرفع لفريق الرعاية',permHint:'اختر من يمكنه رفع تقارير زيارة مكتملة. لا يمنحه هذا الإذن حق تنزيل ملفاتك.',visitRequired:'مرجع الزيارة المكتملة',doctor:'الطبيب',facility:'المستشفى أو العيادة',grant:'السماح بالرفع',revoke:'إلغاء الإذن',permissionSaved:'تم تحديث إذن الرفع.'}
+ en:{title:'Private document upload',fixture:'Upload test PDFs only. Do not upload medical records or identity documents.',template:'Download a test PDF',pick:'1. Choose up to five test PDFs',visit:'Attended visit reference (leave blank to upload to your own profile)',next:'Continue',review:'2. Categorize and review files',back:'Back',save:'Upload batch',category:'Category for',categories:['Visit report','Lab report','Identity document','Credential','Other document'],saved:'Test files saved.',error:'The batch could not be saved. Check the files and your upload permission.',limit:'Choose one to five test PDFs no larger than 2 KB each.',mine:'Your files',empty:'No test files uploaded.',refresh:'Refresh files',perm:'Care-team upload permission',permHint:'Choose who may upload reports for an attended visit. This does not give them access to download your files.',visitRequired:'Attended visit reference',doctor:'Doctor',facility:'Hospital or clinic',grant:'Allow uploads',revoke:'Revoke permission',permissionSaved:'Upload permission updated.',remove:'Delete test file',confirm:'Permanently delete this test file?',removed:'Test file deleted.',pending:'File hidden. Storage cleanup is pending.',retry:'Retry file cleanup',removeError:'The file could not be deleted. Try again.'},
+ ar:{title:'رفع المستندات الخاصة',fixture:'ارفع ملفات PDF التجريبية فقط. لا ترفع تقارير طبية أو مستندات هوية.',template:'تنزيل ملف PDF تجريبي',pick:'١. اختر ما يصل إلى خمسة ملفات تجريبية',visit:'مرجع الزيارة المكتملة (اتركه فارغًا للرفع إلى ملفك)',next:'متابعة',review:'٢. تصنيف الملفات ومراجعتها',back:'رجوع',save:'رفع الملفات',category:'تصنيف ملف',categories:['تقرير زيارة','نتيجة مختبر','مستند هوية','مستند مهني','مستند آخر'],saved:'تم حفظ الملفات التجريبية.',error:'تعذّر حفظ الملفات. تحقّق من الملفات وإذن الرفع.',limit:'اختر من ملف واحد إلى خمسة ملفات تجريبية، بحد أقصى ٢ كيلوبايت لكل ملف.',mine:'ملفاتك',empty:'لم تُرفع ملفات تجريبية بعد.',refresh:'تحديث الملفات',perm:'إذن الرفع لفريق الرعاية',permHint:'اختر من يمكنه رفع تقارير زيارة مكتملة. لا يمنحه هذا الإذن حق تنزيل ملفاتك.',visitRequired:'مرجع الزيارة المكتملة',doctor:'الطبيب',facility:'المستشفى أو العيادة',grant:'السماح بالرفع',revoke:'إلغاء الإذن',permissionSaved:'تم تحديث إذن الرفع.',remove:'حذف الملف التجريبي',confirm:'هل تريد حذف هذا الملف التجريبي نهائيًا؟',removed:'تم حذف الملف التجريبي.',pending:'تم إخفاء الملف. لا تزال إزالته من التخزين معلقة.',retry:'إعادة محاولة إزالة الملف',removeError:'تعذّر حذف الملف. حاول مرة أخرى.'}
 };
 const pfCategories=['report','lab','identity','credential','other'];
 export function profileFilesMarkup(role,locale){
@@ -26,14 +26,25 @@ export function mountProfileFiles(root,api,locale){
  const visit=()=>form.elements.visit?.value.trim()||'';
  const step=n=>{steps.forEach((field,i)=>{field.hidden=i!==n;field.disabled=i!==n;});(n===1?steps[1].querySelector('legend'):file).focus();};
  async function refresh(){
-  const {items,visits}=await api('profile-files');list.replaceChildren();
+  const {items,visits,pendingDeletes=[]}=await api('profile-files');list.replaceChildren();
   const suggested=el.querySelector('#pf-visits');suggested.replaceChildren();
   for(const id of visits){const opt=document.createElement('option');opt.value=id;suggested.append(opt);}
   if(!items.length){const row=document.createElement('li');row.textContent=t.empty;list.append(row);}
+  const removeButton=(id,retry)=>{
+   const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=retry?t.retry:t.remove;
+   button.addEventListener('click',async()=>{
+    if(!retry&&!globalThis.confirm(t.confirm))return;
+    button.disabled=true;
+    try{const result=await api('profile-files/delete',{id});say(result.pending?t.pending:t.removed);await refresh();el.querySelector('[data-pf-refresh]').focus();}
+    catch{button.disabled=false;say(t.removeError);}
+   });
+   return button;
+  };
+  for(const id of pendingDeletes){const li=document.createElement('li');li.append(removeButton(id,true));list.append(li);}
   for(const item of items){
    const li=document.createElement('li'),link=document.createElement('a');
    link.href='/api/profile-files/download?id='+encodeURIComponent(item.id);
-   link.textContent=item.name;li.append(link,document.createTextNode(' · '+(t.categories[pfCategories.indexOf(item.category)]??t.categories.at(-1))));list.append(li);
+   link.textContent=item.name;li.append(link,document.createTextNode(' · '+(t.categories[pfCategories.indexOf(item.category)]??t.categories.at(-1))+' '),removeButton(item.id,false));list.append(li);
   }
  }
  const load=()=>refresh().catch(()=>say(t.error));
