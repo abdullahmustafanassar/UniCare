@@ -156,3 +156,45 @@ if(process.env.UC_BROWSER_DRIVER&&process.env.UC_CHROMIUM_BIN){
   console.log('Chromium passed English and Arabic mobile profile: canceled deletion, hidden file after failed storage cleanup, and successful retry.');
  }finally{deleteUnavailable=false;await browser.close();}
 }
+
+// Drive the internal scheduler while exercising the same signed-in wizard URLs.
+const old=(await listed(other)).items[0].id, fresh=(await listed(other)).items[1].id;
+const createdBefore=new Date(Date.now()-25*3600000).toISOString();
+d.prepare("UPDATE records SET data=json_set(data,'$.created',?) WHERE kind='profile-file' AND id=?").run(createdBefore,old);
+objects.set('unrelated/'+old,new Uint8Array([1]));
+assert.deepEqual((await listed(other)).items.map(x=>x.id),[fresh]);
+await status(404,prefix+'/download?id='+old,other);
+await status(404,prefix+'/maintenance',other,{});
+const event={cron:'fixture test only'},maintenance={...env,PROFILE_FILES_MAINTENANCE_PREVIEW:true};
+for(const cfg of [env,{...maintenance,PRODUCTION:true},{...maintenance,PROFILE_FILES_PREVIEW:false}]){
+ await worker.scheduled(event,cfg);assert.ok(objects.has('synthetic/'+old));
+}
+const state=id=>JSON.parse(d.prepare("SELECT data FROM records WHERE kind='profile-file' AND id=?").get(id).data);
+deleteUnavailable=true;
+await worker.scheduled(event,maintenance);
+assert.deepEqual(Object.keys(state(old)).sort(),['deleted','deletion','owner','retryAfter']);
+assert.equal(state(old).deletion,'pending');
+assert.ok(objects.has('synthetic/'+old));assert.ok((await listed(other)).pendingDeletes.includes(old));
+assert.ok(!(await listed(patient)).pendingDeletes.includes(old));
+await status(404,prefix+'/download?id='+old,other);
+deleteUnavailable=false;
+await worker.scheduled(event,maintenance);
+assert.ok(objects.has('synthetic/'+old),'scheduled retries honor backoff');
+d.prepare("UPDATE records SET data=json_set(data,'$.retryAfter',0) WHERE kind='profile-file' AND id=?").run(old);
+await worker.scheduled(event,maintenance);await worker.scheduled(event,maintenance);
+assert.equal(state(old).deletion,'purged');
+assert.ok(!objects.has('synthetic/'+old));
+assert.ok(!(await listed(other)).pendingDeletes.includes(old));
+assert.ok(objects.has('synthetic/'+fresh));assert.ok(objects.has('unrelated/'+old));
+assert.equal(d.prepare("SELECT count(*) AS n FROM audit WHERE id=?").get('profile-file-expiry:'+old).n,1);
+const staleIds=Array.from({length:27},()=>crypto.randomUUID());
+for(const id of staleIds){
+ put.run('profile-file',id,JSON.stringify({owner:'pfother',created:createdBefore}));
+ objects.set('synthetic/'+id,new Uint8Array([2]));
+}
+await worker.scheduled(event,maintenance);
+assert.equal(staleIds.filter(id=>objects.has('synthetic/'+id)).length,2);
+assert.equal((await listed(other)).items.length,1);
+await worker.scheduled(event,maintenance);
+assert.equal(staleIds.filter(id=>objects.has('synthetic/'+id)).length,0);
+console.log('Synthetic fixture expiry passed: immediate access cutoff, preview-only scheduler, bounded work, force-failure retry/backoff, exact key scope and single audit event.');

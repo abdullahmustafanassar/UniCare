@@ -7,6 +7,14 @@ export const profileFileEnabled=(req,env)=>{
 const pfKinds=new Set(['report','lab','identity','credential','other']);
 const pfUuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const pfVisit=/^[A-Za-z0-9_-]{1,64}$/;
+// Fixed synthetic-preview policy. This is not a patient-record retention rule.
+const pfFixtureAge=86400000,pfCleanupBatch=25,pfRetryDelay=300000;
+const pfCutoff=ms=>new Date(ms-pfFixtureAge).toISOString();
+const pfCutoffSql=" AND json_extract(data,'$.created')>?";
+const pfExpiredSql=" AND json_type(data,'$.created')='text' AND json_extract(data,'$.created')<=?";
+const pfNotDeleted=" AND json_extract(data,'$.deletion') IS NULL";
+const pfKindSql="kind='profile-file'";
+
 const pfHeaders={'cache-control':'private, no-store','x-robots-tag':'noindex, nofollow','x-content-type-options':'nosniff'};
 const pfJson=(data,status=200)=>Response.json(data,{status,headers:pfHeaders});
 const pfFail=(message,status=400)=>{throw Object.assign(new Error(message),{code:status});};
@@ -61,8 +69,8 @@ export async function profileFiles(req,{db,actor,env,reauth}){
  const note=(event,subject)=>db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').bind(crypto.randomUUID(),actor.id,event,subject,new Date().toISOString());
  const kind=u.pathname.split('/').at(-1);
  const owned="kind='profile-file' AND id=? AND json_extract(data,'$.owner')=?";
- const live=" AND json_extract(data,'$.deletion') IS NULL";
- const activeRow=id=>db.prepare("SELECT data FROM records WHERE "+owned+live).bind(id,actor.id).first();
+ const live=pfNotDeleted;
+ const activeRow=id=>db.prepare("SELECT data FROM records WHERE "+owned+live+pfCutoffSql).bind(id,actor.id,pfCutoff(Date.now())).first();
  if(m==='GET'&&kind==='template')return new Response(pfFixture,{headers:{...pfHeaders,'content-type':'application/pdf','content-disposition':'attachment; filename="unicare-synthetic.pdf"'}});
  if(m==='POST'&&kind==='grant'){
   const b=await pfBody(req);
@@ -111,7 +119,7 @@ export async function profileFiles(req,{db,actor,env,reauth}){
   return new Response(item.body,{headers:{...pfHeaders,'content-type':'application/pdf','content-disposition':'attachment; filename="unicare-synthetic.pdf"'}});
  }
  if(m==='GET'&&kind==='profile-files'){
-  const docs=await db.prepare("SELECT id,data FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=?" + live + " ORDER BY json_extract(data,'$.created') DESC,id DESC LIMIT 50").bind(actor.id).all();
+  const docs=await db.prepare("SELECT id,data FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=?" + live + pfCutoffSql + " ORDER BY json_extract(data,'$.created') DESC,id DESC LIMIT 50").bind(actor.id,pfCutoff(Date.now())).all();
   let visits=[];
   if(actor.role==='patient'){
    const rows=await db.prepare(pfVisitSql+' AND b.patient=? ORDER BY b.id LIMIT 50').bind(actor.id).all();
@@ -148,4 +156,39 @@ export async function profileFiles(req,{db,actor,env,reauth}){
   ]));
  }catch(e){await Promise.allSettled(written.map(id=>bucket.delete('synthetic/'+id)));if(Number.isInteger(e.code))throw e;pfFail('Test file storage is unavailable.',503);}
  return pfJson({saved:ids.length},201);
+}
+
+// Internal event only; no HTTP route or deployed schedule. Use solely with a fresh
+// synthetic DB and a dedicated preview bucket. Never list/delete arbitrary R2 keys.
+export async function maintainProfileFileFixtures(env){
+ if(env.PRODUCTION===true||env.PROFILE_FILES_PREVIEW!==true||
+    env.PROFILE_FILES_MAINTENANCE_PREVIEW!==true||!env.DB||!env.PROFILE_FILES_BUCKET)return;
+ const {DB:db,PROFILE_FILES_BUCKET:bucket}=env,now=Date.now();
+ const timestamp=new Date(now).toISOString(),cutoff=pfCutoff(now);
+ const expired=(await db.prepare("SELECT id,json_extract(data,'$.owner') AS owner FROM records WHERE "+
+  pfKindSql+pfNotDeleted+pfExpiredSql+" ORDER BY json_extract(data,'$.created'),id LIMIT ?")
+  .bind(cutoff,pfCleanupBatch).all()).results;
+ for(const {id,owner} of expired){
+  if(!pfUuid.test(id)||typeof owner!=='string'||!owner)continue;
+  // Match the same age/owner at write time. Audit only the successful transition.
+  const changed=db.prepare("UPDATE records SET data=? WHERE "+pfKindSql+" AND id=? AND json_extract(data,'$.owner')=?"+pfNotDeleted+pfExpiredSql)
+   .bind(JSON.stringify({owner,deletion:'pending',deleted:timestamp}),id,owner,cutoff);
+  const audit=db.prepare("INSERT OR IGNORE INTO audit SELECT ?,?,?,?,? WHERE changes()=1")
+   .bind('profile-file-expiry:'+id,'fixture-maintenance','sample profile document expired',id,timestamp);
+  await db.batch([changed,audit]);
+ }
+ const pending=(await db.prepare("SELECT id FROM records WHERE "+pfKindSql+
+  " AND json_extract(data,'$.deletion')='pending' AND coalesce(json_extract(data,'$.retryAfter'),0)<=?"+
+  " ORDER BY coalesce(json_extract(data,'$.retryAfter'),0),id LIMIT ?").bind(now,pfCleanupBatch).all()).results;
+ for(const {id} of pending){
+  if(!pfUuid.test(id))continue;
+  const pendingById=pfKindSql+" AND id=? AND json_extract(data,'$.deletion')='pending'";
+  try{
+   await bucket.delete('synthetic/'+id);
+   await db.prepare("UPDATE records SET data=json_remove(json_set(data,'$.deletion','purged'),'$.retryAfter') WHERE "+pendingById).bind(id).run();
+  }catch{
+   // Rotate unavailable entries so an older failed object cannot block the queue.
+   await db.prepare("UPDATE records SET data=json_set(data,'$.retryAfter',?) WHERE "+pendingById).bind(now+pfRetryDelay,id).run();
+  }
+ }
 }
