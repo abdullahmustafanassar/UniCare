@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "node worker/build.mjs",
-    "test": "npm run build && node qa.mjs && node worker/seo-check.mjs && node worker/vercel-check.mjs && node worker/contact-email-check.mjs && node worker/crm-table-check.mjs && node worker/crm-xlsx-check.mjs && node worker/crm-archive-check.mjs && node worker/crm-dashboard-check.mjs && node worker/remember-session-check.mjs && node worker/account-recovery-check.mjs && node worker/profile-files-check.mjs"
+    "test": "npm run build && node qa.mjs && node worker/seo-check.mjs && node worker/vercel-check.mjs && node worker/contact-email-check.mjs && node worker/crm-table-check.mjs && node worker/crm-xlsx-check.mjs && node worker/crm-archive-check.mjs && node worker/crm-dashboard-check.mjs && node worker/remember-session-check.mjs && node worker/account-recovery-check.mjs && node worker/profile-files-check.mjs && node worker/profile-file-release-check.mjs"
   },
   "dependencies": {
     "@libsql/client": "0.18.0"
