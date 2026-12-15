@@ -60,6 +60,9 @@ export async function profileFiles(req,{db,actor,env,reauth}){
  if(m==='POST'&&req.headers.get('origin')!==u.origin)pfFail('Cross-site request rejected.',403);
  const note=(event,subject)=>db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').bind(crypto.randomUUID(),actor.id,event,subject,new Date().toISOString());
  const kind=u.pathname.split('/').at(-1);
+ const owned="kind='profile-file' AND id=? AND json_extract(data,'$.owner')=?";
+ const live=" AND json_extract(data,'$.deletion') IS NULL";
+ const activeRow=id=>db.prepare("SELECT data FROM records WHERE "+owned+live).bind(id,actor.id).first();
  if(m==='GET'&&kind==='template')return new Response(pfFixture,{headers:{...pfHeaders,'content-type':'application/pdf','content-disposition':'attachment; filename="unicare-synthetic.pdf"'}});
  if(m==='POST'&&kind==='grant'){
   const b=await pfBody(req);
@@ -74,18 +77,41 @@ export async function profileFiles(req,{db,actor,env,reauth}){
   await db.batch([op,note(b.allow?'document upload permission granted':'document upload permission revoked',row.id)]);
   return pfJson({ok:true});
  }
+ if(m==='POST'&&kind==='delete'){
+  const b=await pfBody(req),id=b.id;
+  if(typeof id!=='string'||!pfUuid.test(id))pfFail('Document not found.',404);
+  const current=await reauth();
+  if(current?.id!==actor.id||current.role!==actor.role)pfFail('Sign in again to manage profile documents.',401);
+  const row=await db.prepare("SELECT data FROM records WHERE "+owned).bind(id,actor.id).first();
+  if(!row)pfFail('Document not found.',404);
+  if(JSON.parse(row.data).deletion==='purged')return pfJson({ok:true});
+  const now=new Date().toISOString();
+  await db.batch([
+   db.prepare("UPDATE records SET data=? WHERE "+owned+live).bind(JSON.stringify({owner:actor.id,deletion:'pending',deleted:now}),id,actor.id),
+   db.prepare("INSERT OR IGNORE INTO audit VALUES (?,?,?,?,?)").bind('profile-file-delete:'+id,actor.id,'sample profile document deletion requested',id,now)
+  ]);
+  try{
+   await bucket.delete('synthetic/'+id);
+   await db.prepare("UPDATE records SET data=json_set(data,'$.deletion','purged') WHERE "+owned+" AND json_extract(data,'$.deletion')='pending'").bind(id,actor.id).run();
+  }catch{return pfJson({ok:false,pending:true},202);}
+  return pfJson({ok:true});
+ }
  if(m==='GET'&&kind==='download'){
   const id=u.searchParams.get('id');
   if(!pfUuid.test(id??''))pfFail('Document not found.',404);
-  const row=await db.prepare("SELECT data FROM records WHERE kind='profile-file' AND id=? AND json_extract(data,'$.owner')=?").bind(id,actor.id).first();
+  const row=await activeRow(id);
   if(!row)pfFail('Document not found.',404);
   const item=await bucket.get('synthetic/'+id);
+  if(!await activeRow(id)){
+   await item?.body?.cancel?.().catch(()=>{});
+   pfFail('Document not found.',404);
+  }
   if(!item)pfFail('Document unavailable.',410);
   await note('sample profile document downloaded',id).run();
   return new Response(item.body,{headers:{...pfHeaders,'content-type':'application/pdf','content-disposition':'attachment; filename="unicare-synthetic.pdf"'}});
  }
  if(m==='GET'&&kind==='profile-files'){
-  const docs=await db.prepare("SELECT id,data FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=? ORDER BY json_extract(data,'$.created') DESC,id DESC LIMIT 50").bind(actor.id).all();
+  const docs=await db.prepare("SELECT id,data FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=?" + live + " ORDER BY json_extract(data,'$.created') DESC,id DESC LIMIT 50").bind(actor.id).all();
   let visits=[];
   if(actor.role==='patient'){
    const rows=await db.prepare(pfVisitSql+' AND b.patient=? ORDER BY b.id LIMIT 50').bind(actor.id).all();
@@ -98,7 +124,8 @@ export async function profileFiles(req,{db,actor,env,reauth}){
    ) AND `+(actor.role==='doctor'?"json_extract(d.data,'$.account')=?":"f.id=(SELECT json_extract(data,'$.facility') FROM records WHERE kind='manager' AND id=?)")+' ORDER BY b.id LIMIT 50').bind(actor.role,Date.now(),actor.id).all();
    visits=rows.results.map(r=>r.id);
   }
-  return pfJson({visits,items:docs.results.map(r=>{const {name,category,created}=JSON.parse(r.data);return {id:r.id,name,category,created};})});
+  const pending=await db.prepare("SELECT id FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=? AND json_extract(data,'$.deletion')='pending' ORDER BY id LIMIT 50").bind(actor.id).all();
+  return pfJson({visits,pendingDeletes:pending.results.map(r=>r.id),items:docs.results.map(r=>{const {name,category,created}=JSON.parse(r.data);return {id:r.id,name,category,created};})});
  }
  if(m!=='POST'||kind!=='profile-files')return pfJson({error:'Not found.'},404);
  const b=await pfBody(req);
@@ -107,7 +134,7 @@ export async function profileFiles(req,{db,actor,env,reauth}){
  if(!Array.isArray(b.files)||b.files.length<1||b.files.length>5||
   b.files.some(f=>!f||f.data!==pfEncoded||!pfKinds.has(f.category)||(b.visit&&!['report','lab'].includes(f.category))||
    typeof f.name!=='string'||!/^sample[-a-z0-9_]{0,35}\.pdf$/i.test(f.name)))pfFail('Only 1–5 unchanged synthetic PDFs named sample*.pdf are accepted.');
- const count=await db.prepare("SELECT count(*) AS n FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=?").bind(target).first();
+ const count=await db.prepare("SELECT count(*) AS n FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=? AND coalesce(json_extract(data,'$.deletion'),'')<>'purged'").bind(target).first();
  if(count.n+b.files.length>50)pfFail('This test profile has reached its file limit.',409);
  const ids=b.files.map(()=>crypto.randomUUID()),written=[];
  try{

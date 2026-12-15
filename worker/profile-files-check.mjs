@@ -10,8 +10,8 @@ const statements=(sql,params=[])=>({bind:(...a)=>statements(sql,a),async first()
 const DB={prepare:statements,async batch(batch){
  d.exec('BEGIN');try{const result=batch.map(s=>s.execute());d.exec('COMMIT');return result;}catch(e){d.exec('ROLLBACK');throw e;}
 }};
-const objects=new Map();let failAfter=-1,putCalls=0,afterPut;
-const bucket={async get(k){return objects.has(k)?{body:objects.get(k)}:null;},async put(k,b){if(failAfter===putCalls++)throw Error();objects.set(k,b);await afterPut?.();},async delete(k){objects.delete(k);}};
+const objects=new Map();let failAfter=-1,putCalls=0,afterPut,afterGet,deleteUnavailable=false;
+const bucket={async get(k){const item=objects.has(k)?{body:objects.get(k)}:null;await afterGet?.();return item;},async put(k,b){if(failAfter===putCalls++)throw Error();objects.set(k,b);await afterPut?.();},async delete(k){if(deleteUnavailable)throw Error();objects.delete(k);}};
 const env={DB,PROFILE_FILES_PREVIEW:true,PROFILE_FILES_BUCKET:bucket};
 const base='http://127.0.0.1:8100',prefix='/api/profile-files';
 const actor=(id,role)=>{
@@ -88,3 +88,71 @@ assert.equal(objects.size,before);assert.equal((await listed(patient)).items.len
 afterPut=null;
 assert.equal(d.prepare("SELECT count(*) AS n FROM audit WHERE event='sample profile document uploaded'").get().n,objects.size);
 console.log('Private R2 fixture: production gate, all profile roles, explicit visit grants, cross-account isolation, exact PDFs, bounded batch, audit, and failure cleanup passed.');
+
+// Deletion uses the same signed-in Worker entry point as the wizard.
+const own=docs[0].id,cross=docs[1].id;
+for(const c of [doctor,other,admin])await status(404,prefix+'/delete',c,{id:own});
+await status(403,prefix+'/delete',patient,{id:own},'https://external.example');
+await status(404,prefix+'/delete',patient,{id:'invalid'});
+deleteUnavailable=true;
+const pending=await status(202,prefix+'/delete',patient,{id:own});
+assert.deepEqual(await pending.json(),{ok:false,pending:true});
+assert.equal(objects.has('synthetic/'+own),true);
+await status(404,key,patient);
+assert.equal((await listed(patient)).items.some(i=>i.id===own),false);
+assert.deepEqual((await listed(patient)).pendingDeletes,[own]);
+assert.deepEqual((await listed(other)).pendingDeletes,[]);
+const tombstone=JSON.parse(d.prepare("SELECT data FROM records WHERE kind='profile-file' AND id=?").get(own).data);
+assert.deepEqual(Object.keys(tombstone).sort(),['deleted','deletion','owner']);
+deleteUnavailable=false;
+await status(200,prefix+'/delete',patient,{id:own});
+await status(200,prefix+'/delete',patient,{id:own});
+assert.equal(objects.has('synthetic/'+own),false);
+assert.deepEqual((await listed(patient)).pendingDeletes,[]);
+assert.equal(d.prepare("SELECT count(*) AS n FROM audit WHERE event='sample profile document deletion requested' AND subject=?").get(own).n,1);
+afterGet=async()=>{await status(200,prefix+'/delete',patient,{id:cross});};
+await status(404,prefix+'/download?id='+cross,patient);
+afterGet=null;
+assert.equal(objects.has('synthetic/'+cross),false);
+console.log('Owner-only deletion passed: cross-account and cross-origin denied, failed storage deletion immediately hides the file, authenticated retry removes bytes, repeat deletion is safe, audit is deduplicated, and a racing download rechecks visibility.');
+
+if(process.env.UC_BROWSER_DRIVER&&process.env.UC_CHROMIUM_BIN){
+ const {chromium}=await import(process.env.UC_BROWSER_DRIVER);
+ const browser=await chromium.launch({executablePath:process.env.UC_CHROMIUM_BIN});
+ try{
+  const c=await browser.newContext({viewport:{width:390,height:844}});
+  await c.addCookies([{name:'uc_session',value:patient.split('=')[1],url:base}]);
+  await c.route('**/*',async route=>{
+   const r=route.request();
+   if(!r.url().startsWith(base+'/'))return route.abort();
+   const request=new Request(r.url(),{method:r.method(),headers:await r.allHeaders(),body:r.postDataBuffer()??undefined});
+   const response=await worker.fetch(request,env);
+   await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+  });
+  for(const [path,remove,cleanup,deleted] of [
+   ['/profile','Delete test file','Retry file cleanup','Test file deleted.'],
+   ['/ar/profile','حذف الملف التجريبي','إعادة محاولة إزالة الملف','تم حذف الملف التجريبي.']
+  ]){
+   const page=await c.newPage();await page.goto(base+path);
+   await page.locator('[data-profile-tab="documents"]').click();
+   const files=page.locator('[data-pf-files]');
+   await files.getByRole('button',{name:remove}).first().waitFor();
+   const initialCount=await files.getByRole('button',{name:remove}).count();
+   page.once('dialog',dialog=>dialog.dismiss());
+   await files.getByRole('button',{name:remove}).first().click();
+   assert.equal(await files.getByRole('button',{name:remove}).count(),initialCount);
+   deleteUnavailable=true;
+   page.once('dialog',dialog=>dialog.accept());
+   await files.getByRole('button',{name:remove}).first().click();
+   const retry=files.getByRole('button',{name:cleanup});
+   await retry.waitFor();
+   assert.equal(await files.getByRole('button',{name:remove}).count(),initialCount-1);
+   deleteUnavailable=false;
+   await retry.click();
+   await page.locator('[data-pf-status]').getByText(deleted,{exact:true}).waitFor();
+   await retry.waitFor({state:'detached'});
+   await page.close();
+  }
+  console.log('Chromium passed English and Arabic mobile profile: canceled deletion, hidden file after failed storage cleanup, and successful retry.');
+ }finally{deleteUnavailable=false;await browser.close();}
+}

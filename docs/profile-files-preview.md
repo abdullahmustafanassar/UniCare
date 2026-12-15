@@ -11,3 +11,9 @@ The Worker requires an explicit preview flag, a private `PROFILE_FILES_BUCKET` R
 Do not enable the demo for real records. A production release needs a dedicated private R2 bucket and cost/region review, separated staging and production applications/accounts/data, a quarantine workflow with scanning before a file can be downloaded, approved file-type and size policies, cleanup and reconciliation after timeouts, enforceable limits under concurrent uploads, lifecycle/retention and deletion policy, and operational ownership and auditing approved for medical documents. It must also bind care-team grants to the verified workforce and encounter model for production, with authorization and metadata commits atomic under revocation. No production storage, legal compliance, live upload, malware scanner or patient data migration is claimed here.
 
 References: [Cloudflare Workers R2 binding](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/) · [OWASP File Upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+
+### Owner deletion and retry (synthetic preview only)
+
+The file owner can choose **Delete test file** and confirm. An authenticated same-origin request first hides the file and removes filename and category from its database record, recording one audit event; only then does it remove the associated private storage bytes. If storage or the final acknowledgement fails, only the owner sees **Retry file cleanup**. The retry is safe if storage already deleted the object. Other patients, care-team uploaders and admins cannot delete someone else's file. A new download fails as soon as deletion is recorded; bytes already delivered before deletion cannot be recalled.
+
+This does not implement automatic expiry, operator orphan reconciliation, audit/tombstone expiration, backup erasure, or legal hold. Those are separate production gates. The production Vercel API stays disabled.
