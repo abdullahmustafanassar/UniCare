@@ -7,11 +7,13 @@ import {handle} from '../api/unicare.mjs';
 const d=new DatabaseSync(':memory:');
 d.exec(await readFile('drizzle/0000_unicare.sql','utf8'));
 const statements=(sql,params=[])=>({bind:(...a)=>statements(sql,a),async first(){return d.prepare(sql).get(...params)},async all(){return {results:d.prepare(sql).all(...params)}},execute(){return {meta:d.prepare(sql).run(...params)}},async run(){return this.execute();}});
+let loseBatchReceipt=false;
 const DB={prepare:statements,async batch(batch){
- d.exec('BEGIN');try{const result=batch.map(s=>s.execute());d.exec('COMMIT');return result;}catch(e){d.exec('ROLLBACK');throw e;}
+ d.exec('BEGIN');let result;try{result=batch.map(s=>s.execute());d.exec('COMMIT');}catch(e){d.exec('ROLLBACK');throw e;}
+ if(loseBatchReceipt){loseBatchReceipt=false;throw Error('Lost batch receipt');}return result;
 }};
-const objects=new Map();let failAfter=-1,putCalls=0,afterPut,afterGet,deleteUnavailable=false;
-const bucket={async get(k){const item=objects.has(k)?{body:objects.get(k)}:null;await afterGet?.();return item;},async put(k,b){if(failAfter===putCalls++)throw Error();objects.set(k,b);await afterPut?.();},async delete(k){if(deleteUnavailable)throw Error();objects.delete(k);}};
+const objects=new Map();let failAfter=-1,putCalls=0,afterPut,afterGet,deleteUnavailable=false,losePutReceipt=false;
+const bucket={async get(k){const item=objects.has(k)?{body:objects.get(k)}:null;await afterGet?.();return item;},async put(k,b){if(failAfter===putCalls++)throw Error();objects.set(k,b);if(losePutReceipt){losePutReceipt=false;throw Error('Lost PUT receipt');}await afterPut?.();},async delete(k){if(deleteUnavailable)throw Error();objects.delete(k);}};
 const env={DB,PROFILE_FILES_PREVIEW:true,PROFILE_FILES_BUCKET:bucket};
 const base='http://127.0.0.1:8100',prefix='/api/profile-files';
 const actor=(id,role)=>{
@@ -198,3 +200,25 @@ assert.equal((await listed(other)).items.length,1);
 await worker.scheduled(event,maintenance);
 assert.equal(staleIds.filter(id=>objects.has('synthetic/'+id)).length,0);
 console.log('Synthetic fixture expiry passed: immediate access cutoff, preview-only scheduler, bounded work, force-failure retry/backoff, exact key scope and single audit event.');
+
+const keysBefore=new Set(objects.keys());
+losePutReceipt=true;deleteUnavailable=true;
+await status(503,prefix,other,{files:[files[0]]});
+const abandonedKey=[...objects.keys()].find(k=>!keysBefore.has(k));
+assert.ok(abandonedKey?.startsWith('synthetic/'));
+const abandonedId=abandonedKey.split('/')[1];
+assert.equal(state(abandonedId).abandoned,true);
+assert.equal(state(abandonedId).deletion,'pending');
+assert.ok(!(await listed(other)).pendingDeletes.includes(abandonedId));
+await status(404,prefix+'/download?id='+abandonedId,other);
+deleteUnavailable=false;
+await worker.scheduled(event,maintenance);
+assert.ok(!objects.has(abandonedKey));assert.equal(state(abandonedId).deletion,'purged');
+const docsBefore=new Set((await listed(other)).items.map(x=>x.id));
+loseBatchReceipt=true;
+await status(503,prefix,other,{files:[files[0]]});
+const committed=(await listed(other)).items.find(x=>!docsBefore.has(x.id));
+assert.ok(committed);assert.ok(objects.has('synthetic/'+committed.id));
+await worker.scheduled(event,maintenance);
+assert.equal((await status(200,prefix+'/download?id='+committed.id,other)).headers.get('content-type'),'application/pdf');
+console.log('Synthetic upload rollback passed: missing PUT receipt yields retryable hidden maintenance, and lost DB receipt preserves committed files.');

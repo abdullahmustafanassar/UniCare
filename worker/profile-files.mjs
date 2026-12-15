@@ -144,9 +144,12 @@ export async function profileFiles(req,{db,actor,env,reauth}){
    typeof f.name!=='string'||!/^sample[-a-z0-9_]{0,35}\.pdf$/i.test(f.name)))pfFail('Only 1–5 unchanged synthetic PDFs named sample*.pdf are accepted.');
  const count=await db.prepare("SELECT count(*) AS n FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=? AND coalesce(json_extract(data,'$.deletion'),'')<>'purged'").bind(target).first();
  if(count.n+b.files.length>50)pfFail('This test profile has reached its file limit.',409);
- const ids=b.files.map(()=>crypto.randomUUID()),written=[];
+ const ids=b.files.map(()=>crypto.randomUUID()),attempted=[];
  try{
-  for(const id of ids){await bucket.put('synthetic/'+id,pfText.encode(pfFixture),{httpMetadata:{contentType:'application/pdf'}});written.push(id);}
+  for(const id of ids){
+   attempted.push(id); // A failed PUT can still have written the object.
+   await bucket.put('synthetic/'+id,pfText.encode(pfFixture),{httpMetadata:{contentType:'application/pdf'}});
+  }
   const current=await reauth();
   if(current?.id!==actor.id||current.role!==actor.role||await pfTarget(db,current,b.visit)!==target)pfFail('Upload permission is no longer available.',403);
   const now=new Date().toISOString();
@@ -154,8 +157,26 @@ export async function profileFiles(req,{db,actor,env,reauth}){
    db.prepare("INSERT INTO records VALUES ('profile-file',?,?)").bind(ids[i],JSON.stringify({owner:target,by:actor.id,name:f.name,category:f.category,created:now})),
    note('sample profile document uploaded',ids[i])
   ]));
- }catch(e){await Promise.allSettled(written.map(id=>bucket.delete('synthetic/'+id)));if(Number.isInteger(e.code))throw e;pfFail('Test file storage is unavailable.',503);}
+ }catch(e){
+  // A failed response from batch() is not proof the manifest did not commit.
+  // Only delete bytes after claiming an absent manifest in SQLite, and retain
+  // a pending tombstone if storage cleanup or the final acknowledgement fails.
+  await Promise.allSettled(attempted.map(id=>pfAbandonFixture(db,bucket,id)));
+  if(Number.isInteger(e.code))throw e;
+  pfFail('Test file storage is unavailable.',503);
+ }
  return pfJson({saved:ids.length},201);
+}
+
+async function pfAbandonFixture(db,bucket,id){
+ const now=new Date().toISOString();
+ const claim=await db.prepare("INSERT OR IGNORE INTO records VALUES ('profile-file',?,?)")
+  .bind(id,JSON.stringify({deletion:'pending',deleted:now,abandoned:true})).run();
+ if(claim.meta.changes!==1)return; // Published, already claimed, or uncertain: keep the bytes.
+ await bucket.delete('synthetic/'+id);
+ await db.prepare("UPDATE records SET data=json_set(data,'$.deletion','purged') WHERE "+pfKindSql+
+  " AND id=? AND json_extract(data,'$.abandoned')=1 AND json_extract(data,'$.deletion')='pending'")
+  .bind(id).run();
 }
 
 // Internal event only; no HTTP route or deployed schedule. Use solely with a fresh

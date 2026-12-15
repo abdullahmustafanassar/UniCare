@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "git": { "deploymentEnabled": { "codex/unicare-test-owner-delete": false, "codex/unicare-synthetic-retention": false } },
+  "git": { "deploymentEnabled": { "codex/unicare-test-owner-delete": false, "codex/unicare-synthetic-retention": false, "codex/unicare-synthetic-rollback": false } },
   "buildCommand": "npm run build",
   "outputDirectory": "dist/vercel-static",
   "functions": {
