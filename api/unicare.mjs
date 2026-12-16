@@ -2,7 +2,7 @@ import {pbkdf2, randomUUID} from 'node:crypto';
 import {promisify} from 'node:util';
 import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
-import worker, {previewCatalog, canonicalOrigin, referenceDirectory} from '../worker/index.mjs';
+import worker, {previewCatalog, canonicalOrigin, referenceDirectory,IMAGE_FILE_LIMIT,liveImageUploadEnabled} from '../worker/index.mjs';
 import {liveProfileHost,liveProfileRequest,meteredProfileBucket,privateProfileBucket,reconcilePrivateProfileDocuments} from '../worker/profile-private-r2.mjs';
 import {hostedDatabase} from '../worker/turso.mjs';
 import {contactHandler, contactReady} from '../worker/contact-email.mjs';
@@ -109,6 +109,9 @@ export async function handle(input) {
   const req = new Request(url,input);
   const incoming=new URL(input.url);
   const PRODUCTION=process.env.VERCEL_ENV==='production' && (incoming.pathname!=='/api/unicare' || incoming.searchParams.has('__uc_path'));
+  const imageConfig={PRODUCTION,PROFILE_AVATAR_LIVE:process.env.UNICARE_AVATAR_LIVE,CMS_COVER_LIVE:process.env.UNICARE_CMS_COVER_LIVE};
+  const imageKey=imageUploadKey(url);
+  if(imageKey&&!liveImageUploadEnabled(url,imageConfig,imageKey)) return Response.json({error:'Not found.'},{status:404,headers:{'cache-control':'private, no-store'}});
   const documentPath=url.pathname==='/api/profile-files'||url.pathname.startsWith('/api/profile-files/');
   const documentBucket=PRODUCTION&&(documentPath?liveProfileRequest(url):url.pathname==='/api/profile'&&liveProfileHost(url))?privateProfileBucket():null;
   if(documentPath&&!documentBucket) return Response.json({error:'Not found.'},{status:404,headers:{'cache-control':'no-store','x-robots-tag':'noindex, nofollow'}});
@@ -138,13 +141,14 @@ export async function handle(input) {
       if(claim.meta.changes===1)await reconcilePrivateProfileDocuments(DB,metered,{limit:1});
     }:null,
     CRM_VOLUME:mayLoadCrmVolume?()=>installVolumeOnAdminRead(DB):null,
-    ASSETS, DB, PRODUCTION,
+    ASSETS, DB, ...imageConfig,
     PROFILE_FILES_LIVE:!!metered,PROFILE_FILES_BUCKET:metered, CONTACT_READY:PRODUCTION && contactReady(process.env,url.origin),
     ACCOUNT_RECOVERY: {enabled:process.env.UNICARE_RECOVERY_LIVE,secret:process.env.UNICARE_RECOVERY_SECRET,apiKey:process.env.RESEND_API_KEY,trustProxy:process.env.VERCEL==='1'},
     UNICARE_ADMIN_PASSWORD: process.env.UNICARE_ADMIN_PASSWORD,
     UNICARE_TEST_PASSWORD: process.env.UNICARE_TEST_PASSWORD
   });
 }
+const imageUploadKey=url=>url?.pathname==='/api/profile-avatar'?'PROFILE_AVATAR_LIVE':url?.pathname==='/api/cms-cover'?'CMS_COVER_LIVE':null;
 // Vercel also supports Node request/response handlers for projects using the Other preset.
 export default async function vercel(req, res) {
   if (req instanceof Request && !res?.end) return handle(req);
@@ -154,9 +158,14 @@ export default async function vercel(req, res) {
   for (const [k,v] of Object.entries(req.headers)) if (v!=null && k!=='content-length') opts.headers.set(k,Array.isArray(v)?v.join(', '):v);
   if (!['GET','HEAD'].includes(opts.method)) {
     const normalized=normalizeVercelURL(url);
-    const uploadLimit=normalized?.pathname==='/api/profile-files'&&liveProfileRequest(normalized)&&opts.method==='POST'?3*1024*1024:24000;
+    const imageKey=imageUploadKey(normalized);
+    const uploadLimit=imageKey&&liveImageUploadEnabled(normalized,{PRODUCTION:process.env.VERCEL_ENV==='production',PROFILE_AVATAR_LIVE:process.env.UNICARE_AVATAR_LIVE,CMS_COVER_LIVE:process.env.UNICARE_CMS_COVER_LIVE},imageKey)?IMAGE_FILE_LIMIT:normalized?.pathname==='/api/profile-files'&&liveProfileRequest(normalized)&&opts.method==='POST'?3*1024*1024:24000;
     const known = req.body;
-    if (Buffer.isBuffer(known) || typeof known==='string') opts.body=known;
+    if (imageKey&&known!=null&&!(known instanceof Uint8Array)&&!(known instanceof ArrayBuffer)){
+      res.statusCode=415;res.end('Upload image bytes.');return;
+    }
+    if (known instanceof Uint8Array || known instanceof ArrayBuffer) opts.body=Buffer.from(known);
+    else if (typeof known==='string') opts.body=known;
     else if (known!==undefined && known!==null) opts.body=JSON.stringify(known);
     else {const parts=[];let n=0;for await (const p of req){n+=p.length;if(n>uploadLimit){res.statusCode=413;res.end('Request is too large.');return;}parts.push(p);}opts.body=Buffer.concat(parts);}
     if (Buffer.byteLength(opts.body??'')>uploadLimit){res.statusCode=413;res.end('Request is too large.');return;}

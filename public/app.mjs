@@ -67,7 +67,7 @@ function navRender(name){
  $('account').innerHTML='<div class="actions">'+button('Menu','menu','aria-controls="nav" aria-expanded="false"','ghost menu-btn')+(user?link(user.role==='admin'?'Admin CMS':'My account',user.role==='admin'?'cms':'profile','ghost')+('<button type="button" class="ghost public-logout" data-action="logout" aria-label="Sign out" title="Sign out">'+crmIcon('logout')+'</button>'):link('Sign in','login','ghost'))+'</div>';
 }
 function facilityCard(f){const g=f.gallery?.[0];return '<article class="cover-card">'+(g?img(g.src,g.alt,'loading="lazy"'):'')+'<div class="inner">'+badge(f.type)+'<h3>'+esc(f.name)+'</h3><p class="muted">'+esc(f.region)+' · '+esc(f.specialty)+'</p>'+link('View facility and doctors','facility/'+f.id,'secondary')+'</div></article>';}
-const articleImage=a=>/^\/(?:blog-images\/A\d{2}\.svg|blog-photos\/A\d{2,6}\.webp)$/.test(a.image??'')?a.image:'';
+const articleImage=a=>/^\/api\/cms-cover\?kind=article&id=[A-Za-z0-9_-]{1,50}$/.test(a.image??'')?a.image:/^\/(?:blog-images\/A\d{2}\.svg|blog-photos\/A\d{2,6}\.webp)$/.test(a.image??'')?a.image:'';
 const newestArticles=a=>[...a].sort((x,y)=>String(y.publishedAt??'').localeCompare(String(x.publishedAt??'')));
 function articlesGrid(a){return '<div class="grid article-grid">'+a.map(x=>{
  const image=articleImage(x);
@@ -243,7 +243,7 @@ async function profile(){
  const p=await api('profile'),role=p.user.role,patient=role==='patient',doctor=role==='doctor',admin=role==='admin';
  const detail=patient||doctor?await api('profile-detail'):null;
  const recovery=await api('password-recovery').catch(()=>({enabled:false}));
- const roleName=profileRoles[role]||'Member',portrait=rolePortrait(detail);
+ const roleName=profileRoles[role]||'Member',portrait=p.hasAvatar?'/api/profile-avatar':rolePortrait(detail);
  const initials=p.user.display.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase();
  const identity=portrait?img(portrait,'','width="96" height="96"'):('<span aria-hidden="true">'+esc(initials)+'</span>');
  const menu=[['overview','Overview']];
@@ -260,7 +260,7 @@ async function profile(){
  const quick=(admin?link('Open Admin CRM','cms','btn'):link('View reservations','bookings','btn'))+
   (detail?link('Health record tools','health','secondary'):'')+button('Sign out','logout','','ghost');
  const facts=detail?Object.fromEntries(Object.entries(profileLabels).filter(([k])=>Object.hasOwn(detail.values,k)&&!['avatar','plan','status','period','allergies','medicines','history'].includes(k))):null;
- let about='',workspace=accountPanel('overview','<article class="panel"><h2>Account overview</h2><p>'+esc(copy)+'</p>'+profileFacts(account,summaryLabels)+'</article>');
+ let about='',avatarForm=p.avatarEnabled?'<form id="profile-avatar-upload" class="stack">'+field(uiLocale==='ar'?'صورة الملف الشخصي':'Profile photo','<input name="photo" type="file" accept=".png,.jpg,.jpeg" required>')+'<button class="btn">'+(uiLocale==='ar'?'رفع الصورة':'Upload photo')+'</button></form>'+(p.hasAvatar?'<form id="profile-avatar-remove"><button class="secondary">'+(uiLocale==='ar'?'إزالة الصورة':'Remove photo')+'</button></form>':''):'',workspace=accountPanel('overview','<article class="panel"><h2>Account overview</h2><p>'+esc(copy)+'</p>'+profileFacts(account,summaryLabels)+avatarForm+'</article>');
  if(detail){
   const sensitive={allergies:profileLabels.allergies,medicines:profileLabels.medicines,history:profileLabels.history};
   about='<article class="panel"><h2>Profile details</h2>'+profileFacts(detail.values,facts)+(patient?'<h3>Sample health summary</h3>'+profileFacts(detail.values,sensitive):'')+
@@ -371,6 +371,11 @@ function websiteTools(){
  panel('Public website','<p>Review changes in the same view visitors see.</p><div class="actions">'+link('Home','home','secondary')+link('Care directory','directory','secondary')+link('Medical blog','blog','secondary')+link('Contact page','contact','secondary')+'</div>')+
  panel('Search visibility','<p>Check the public sitemap and crawler instructions.</p><div class="actions">'+link('XML sitemap','sitemap.xml','secondary')+link('Robots.txt','robots.txt','secondary')+'</div>')+'</div>';
 }
+function coverEditor(record){
+ if(!record?.coverEnabled)return '';
+ const upload=record.active?'<form id="cms-cover-publish" class="stack"><h3>Public cover image</h3><p class="hint">Only publish images cleared for public use. Do not include patients, medical documents, or private information.</p>'+field('PNG or JPEG, up to 128 KB','<input type="file" name="photo" accept=".png,.jpg,.jpeg" required>')+checkLine('publicApproved','I have permission to publish this image publicly',false)+'<button class="btn">Publish image</button></form>':'';
+ return upload+(record.hasCover?'<form id="cms-cover-remove"><button class="secondary">Remove cover image</button></form>':'');
+}
 function editor(kind,b){
  if(kind==='crm-news'){
   const photo=b?.image?.match(/^\/blog-photos\/(A\d+)\.webp$/)?.[1]??'A02';
@@ -392,7 +397,7 @@ function editor(kind,b){
  }
  if(!cmsFields[kind])return '<p>This view is read-only.</p>';
  const fields=cmsFields[kind].map(([k,label,type])=>type==='check'?checkLine(k,label,b?.[k]):field(label, type==='long'?'<textarea name="'+k+'" maxlength="3500">'+esc(b?.[k])+'</textarea>':Array.isArray(type)?sel(k,listOpt(type,b?.[k]??(kind==='facility'&&k==='type'?facilityFilter[cmsKind]:''))):inp(k,b?.[k],type==='number'?'type="number" min="0" max="10000"':'maxlength="350"'))).join('');
- return '<form id="cms-save" class="stack"><h3>'+(b?'Edit '+esc(b.id):'Create a record')+'</h3>'+field('Record ID',inp('id',b?.id,'required maxlength="50"'+(b?' readonly':'')))+fields+checkLine('active','Publish / active',b?.active??true)+'<button class="btn">Save to database</button></form>';
+ return '<form id="cms-save" class="stack"><h3>'+(b?'Edit '+esc(b.id):'Create a record')+'</h3>'+field('Record ID',inp('id',b?.id,'required maxlength="50"'+(b?' readonly':'')))+fields+checkLine('active','Publish / active',b?.active??true)+'<button class="btn">Save to database</button></form>'+coverEditor(b);
 }
 let cmsRows=[];
 async function cms(){
@@ -535,6 +540,26 @@ document.addEventListener('submit',async e=>{
   }
   if(formId==='recovery-enroll-finish'){
    await api('password-recovery',{action:'enroll-confirm',challenge:enrollmentChallenge,code:x.code});enrollmentChallenge='';modal.close();await render();notify('Recovery email verified.');return;
+  }
+  if(formId==='profile-avatar-upload'||formId==='profile-avatar-remove'){
+   const remove=formId==='profile-avatar-remove',file=x.photo;
+   if(!remove&&(!(file instanceof File)||!file.size||file.size>131072))throw Error(uiLocale==='ar'?'اختر صورة بحجم لا يزيد عن 128 كيلوبايت.':'Choose an image up to 128 KB.');
+   const extension=remove?'':/\.(png|jpe?g)$/i.exec(file.name)?.[1];
+   if(!remove&&!extension)throw Error('Choose a PNG or JPEG photo.');
+   const response=await fetch('/api/profile-avatar',{method:'POST',body:remove?undefined:file,headers:remove?{'x-uc-avatar-action':'remove'}:{'x-uc-avatar-name':'photo.'+extension},cache:'no-store'});
+   if(!response.ok)throw Error((await response.json()).error||'Photo could not be saved.');
+   await render();return;
+  }
+  if(formId==='cms-cover-publish'||formId==='cms-cover-remove'){
+   const remove=formId==='cms-cover-remove',file=x.photo,target=cmsEditor,kind=cmsEditorKind;
+   if(!target?.coverEnabled||!['article','facility'].includes(kind))throw Error('Select an eligible record.');
+   if(!remove&&x.publicApproved!=='on')throw Error('Confirm permission to use this image publicly.');
+   if(!remove&&(!(file instanceof File)||!file.size||file.size>131072))throw Error('Choose an image up to 128 KB.');
+   const extension=remove?'':/\.(png|jpe?g)$/i.exec(file.name)?.[1];
+   if(!remove&&!extension)throw Error('Choose a PNG or JPEG photo.');
+   const response=await fetch('/api/cms-cover?kind='+kind+'&id='+encodeURIComponent(target.id),{method:'POST',body:remove?undefined:file,headers:remove?{'x-uc-cover-action':'remove'}:{'x-uc-cover-action':'publish','x-uc-cover-name':'photo.'+extension},cache:'no-store'});
+   if(!response.ok)throw Error((await response.json()).error||'Cover image could not be saved.');
+   modal.close();await reload();await render();notify(remove?'Cover image removed.':'Cover image published.');return;
   }
   if(formId==='cms-quick-search'){open('Go to a section',cmsSearch(x.query));modal.querySelector('input')?.focus();return;}
   if(formId==='calendar-week'){calendarDoctor=x.doctor;weekStart=x.day;return render();}

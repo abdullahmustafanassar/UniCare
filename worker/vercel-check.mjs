@@ -85,3 +85,23 @@ assert.equal((await addVisit.bind('a','p1','overlap-DR1',JSON.stringify(visit)).
 assert.equal((await addVisit.bind('b','p1','overlap-DR2',JSON.stringify(visit)).run()).meta.changes,0);
 assert.equal((await addVisit.bind('c','p2','overlap-DR3',JSON.stringify(visit)).run()).meta.changes,0);
 console.log('Attendance, no-show, simulated settlement and overlapping patient/clinician checks passed.');
+
+// Exercise the actual Node adapter with no Turso connection or live requests.
+const {default:nodeAdapter}=await import('../api/unicare.mjs');
+process.env.VERCEL_ENV='production';
+process.env.UNICARE_AVATAR_LIVE=process.env.UNICARE_CMS_COVER_LIVE='1';
+const rawRequest=async(path,body,host='www.unicareegy.com',asStream=false)=>{
+ const res={statusCode:200,setHeader(){},end(){}};
+ const req={url:'/api/unicare?__uc_path='+encodeURIComponent(path),method:'POST',
+  headers:{host,'x-forwarded-proto':'https',origin:'https://'+host,'content-type':'application/octet-stream'},
+  ...(asStream?{async *[Symbol.asyncIterator](){yield body.subarray(0,25000);yield body.subarray(25000);}}:{body})};
+ await nodeAdapter(req,res);return res.statusCode;
+};
+for(const path of ['/api/profile-avatar','/api/cms-cover']){
+ assert.equal(await rawRequest(path,Buffer.alloc(131072)),503);
+ assert.equal(await rawRequest(path,Buffer.alloc(131072),'www.unicareegy.com',true),503);
+ assert.equal(await rawRequest(path,Buffer.alloc(131073)),413);
+ assert.equal(await rawRequest(path,{unexpected:true}),415);
+ assert.equal(await rawRequest(path,Buffer.alloc(1024),'preview.example'),404);
+}
+delete process.env.VERCEL_ENV;delete process.env.UNICARE_AVATAR_LIVE;delete process.env.UNICARE_CMS_COVER_LIVE;
