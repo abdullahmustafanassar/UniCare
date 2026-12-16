@@ -5,7 +5,8 @@ import worker from '../dist/server/index.js';
 
 const d=new DatabaseSync(':memory:');
 d.exec(await readFile('drizzle/0000_unicare.sql','utf8'));
-const statements=(sql,params=[])=>({bind:(...a)=>statements(sql,a),async first(){return d.prepare(sql).get(...params)},async all(){return {results:d.prepare(sql).all(...params)}},execute(){return {meta:d.prepare(sql).run(...params)}},async run(){return this.execute();}});
+let beforeImageWrite;
+const statements=(sql,params=[])=>({bind:(...a)=>statements(sql,a),async first(){return d.prepare(sql).get(...params)},async all(){return {results:d.prepare(sql).all(...params)}},execute(){if(params[0]==='cms-public-cover'&&sql.startsWith('INSERT INTO records')&&beforeImageWrite){const hook=beforeImageWrite;beforeImageWrite=undefined;hook();}return {meta:d.prepare(sql).run(...params)}},async run(){return this.execute();}});
 const DB={prepare:statements,async batch(batch){
  d.exec('BEGIN');try{const result=batch.map(s=>s.execute());d.exec('COMMIT');return result;}catch(e){d.exec('ROLLBACK');throw e;}
 }};
@@ -21,7 +22,7 @@ const actor=(id,role)=>{
 
 
 const env={DB,CMS_COVER_FIXTURE:'1'};
-const file=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl64XUAAAAASUVORK5CYII=','base64'));
+const file=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==','base64'));
 const [admin,patient]=await Promise.all([['coveradmin','admin'],['coverpatient','patient']].map(x=>actor(...x)));
 const api=(path,method='GET',cookie,body,extra={},cfg=env,host=base)=>worker.fetch(new Request(host+path,{method,body,headers:{...(cookie?{cookie}:{}),origin:base,'x-uc-cover-action':'publish','x-uc-cover-name':'sample.png',...extra}}),cfg);
 const put=(kind,id,record)=>d.prepare('INSERT OR REPLACE INTO records VALUES (?,?,?)').run(kind,id,JSON.stringify(record));
@@ -80,3 +81,26 @@ d.prepare("DELETE FROM records WHERE kind='cms-public-cover' AND id='quota-bytes
 assert.equal((await liveCall('POST',admin,undefined,{'x-uc-cover-action':'remove'})).status,200);
 assert.equal(d.prepare("SELECT COUNT(*) AS n FROM records WHERE kind='cms-public-cover'").get().n,0);
 console.log('Canonical production cover: activation and independent storage quota passed.');
+
+const racing='CMS-RACE', racePath='/api/cms-cover?kind=facility&id='+racing;
+const raceRecord={active:true,type:'Hospital',name:'Fictional race fixture',gallery:[]};
+const raceRequest=(method='GET',cookie,body)=>api(racePath,method,cookie,body,{origin:live},production,live);
+
+// Change the synthetic record as the cover statement begins, after all reads.
+put('facility',racing,raceRecord);
+beforeImageWrite=()=>put('facility',racing,{...raceRecord,active:false});
+assert.equal((await raceRequest('POST',admin,file)).status,409);
+assert.equal(beforeImageWrite,undefined);
+put('facility',racing,raceRecord);
+assert.equal((await raceRequest()).status,404); // No pending image resurfaces.
+assert.equal((await raceRequest('POST',admin,file)).status,201);
+
+const current=Uint8Array.from(file);
+const updated=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNIAQAAZgBleqDGkgAAAABJRU5ErkJggg==','base64'));
+beforeImageWrite=()=>put('facility',racing,{...raceRecord,type:'Clinic'});
+assert.equal((await raceRequest('POST',admin,updated)).status,409);
+assert.equal(beforeImageWrite,undefined);
+assert.deepEqual(new Uint8Array(await (await raceRequest()).arrayBuffer()),current);
+assert.equal((await api(racePath,'POST',admin,undefined,{origin:live,'x-uc-cover-action':'remove'},production,live)).status,200);
+assert.equal(d.prepare("SELECT COUNT(*) AS n FROM records WHERE kind='cms-public-cover'").get().n,0);
+console.log('Concurrent archive and reclassification prevent stale cover writes; old bytes survive rejected replacement.');

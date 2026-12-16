@@ -515,14 +515,20 @@ async function sitePage(u,env){
 
 export const IMAGE_FILE_LIMIT=131072;
 const imageStoreLimits=Object.freeze({'private-avatar':{count:128,bytes:8*1024*1024},'cms-public-cover':{count:64,bytes:6*1024*1024}});
-async function storeImage(db,kind,id,mime,bytes){
+async function storeImage(db,kind,id,mime,bytes,coverTarget){
  const quota=imageStoreLimits[kind],data=JSON.stringify({mime,data:encodeImage(bytes)});
+ // At write time, an administrator may have archived or reclassified the target
+ // while the uploaded bytes were streaming. Recheck in the atomic upsert.
+ const coverGuard=coverTarget?` AND EXISTS (SELECT 1 FROM records AS target
+   WHERE target.kind=? AND target.id=? AND json_extract(target.data,'$.active')=1
+   AND (?='article' OR json_extract(target.data,'$.type')=?))`:'';
+ const coverArgs=coverTarget?[coverTarget.kind,coverTarget.id,coverTarget.kind,coverTarget.type??null]:[];
  const result=await db.prepare(`INSERT INTO records(kind,id,data)
    SELECT ?,?,? WHERE (SELECT COUNT(*) FROM records WHERE kind=? AND id<>?) < ?
-   AND (SELECT COALESCE(SUM(length(data)),0) FROM records WHERE kind=? AND id<>?) + length(?) <= ?
+   AND (SELECT COALESCE(SUM(length(data)),0) FROM records WHERE kind=? AND id<>?) + length(?) <= ?${coverGuard}
    ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`)
-  .bind(kind,id,data,kind,id,quota.count,kind,id,data,quota.bytes).run();
- if(result.meta.changes!==1)bad('Image storage limit reached. Remove an existing image and try again.',409);
+  .bind(kind,id,data,kind,id,quota.count,kind,id,data,quota.bytes,...coverArgs).run();
+ if(result.meta.changes!==1)bad(coverTarget?'The record changed or the image storage limit was reached. Refresh the record and try again.':'Image storage limit reached. Remove an existing image and try again.',409);
 }
 export const liveImageUploadEnabled=(url,env,key)=>env.PRODUCTION===true&&url.origin===canonicalOrigin&&env[key]==='1';
 const coverURL=(kind,id)=>'/api/cms-cover?kind='+kind+'&id='+encodeURIComponent(id);
@@ -622,7 +628,7 @@ export default {async scheduled(_event,env){await maintainProfileFileFixtures(en
    if(!mime)bad('Choose a PNG or JPEG image with a matching file extension.',415);
    const current=await auth(db,req);
    if(current?.id!==a.id||current.role!=='admin')bad('Sign in again.',401);
-   await storeImage(db,'cms-public-cover',key,mime,content);
+   await storeImage(db,'cms-public-cover',key,mime,content,{kind,id,type:record.type});
    await audit(db,a,'published public cover',key);return json({ok:true},201);
   }
   if(path==='/api/catalog'&&m==='GET'){
