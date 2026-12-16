@@ -243,7 +243,7 @@ async function profile(){
  const p=await api('profile'),role=p.user.role,patient=role==='patient',doctor=role==='doctor',admin=role==='admin';
  const detail=patient||doctor?await api('profile-detail'):null;
  const recovery=await api('password-recovery').catch(()=>({enabled:false}));
- const roleName=profileRoles[role]||'Member',portrait=rolePortrait(detail);
+ const roleName=profileRoles[role]||'Member',portrait=p.hasAvatar?'/api/profile-avatar':rolePortrait(detail);
  const initials=p.user.display.trim().split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase();
  const identity=portrait?img(portrait,'','width="96" height="96"'):('<span aria-hidden="true">'+esc(initials)+'</span>');
  const menu=[['overview','Overview']];
@@ -260,7 +260,7 @@ async function profile(){
  const quick=(admin?link('Open Admin CRM','cms','btn'):link('View reservations','bookings','btn'))+
   (detail?link('Health record tools','health','secondary'):'')+button('Sign out','logout','','ghost');
  const facts=detail?Object.fromEntries(Object.entries(profileLabels).filter(([k])=>Object.hasOwn(detail.values,k)&&!['avatar','plan','status','period','allergies','medicines','history'].includes(k))):null;
- let about='',workspace=accountPanel('overview','<article class="panel"><h2>Account overview</h2><p>'+esc(copy)+'</p>'+profileFacts(account,summaryLabels)+'</article>');
+ let about='',avatarForm=p.avatarEnabled?'<form id="profile-avatar-upload" class="stack">'+field(uiLocale==='ar'?'صورة الملف الشخصي':'Profile photo','<input name="photo" type="file" accept=".png,.jpg,.jpeg" required>')+'<button class="btn">'+(uiLocale==='ar'?'رفع الصورة':'Upload photo')+'</button></form>'+(p.hasAvatar?'<form id="profile-avatar-remove"><button class="secondary">'+(uiLocale==='ar'?'إزالة الصورة':'Remove photo')+'</button></form>':''):'',workspace=accountPanel('overview','<article class="panel"><h2>Account overview</h2><p>'+esc(copy)+'</p>'+profileFacts(account,summaryLabels)+avatarForm+'</article>');
  if(detail){
   const sensitive={allergies:profileLabels.allergies,medicines:profileLabels.medicines,history:profileLabels.history};
   about='<article class="panel"><h2>Profile details</h2>'+profileFacts(detail.values,facts)+(patient?'<h3>Sample health summary</h3>'+profileFacts(detail.values,sensitive):'')+
@@ -535,6 +535,15 @@ document.addEventListener('submit',async e=>{
   }
   if(formId==='recovery-enroll-finish'){
    await api('password-recovery',{action:'enroll-confirm',challenge:enrollmentChallenge,code:x.code});enrollmentChallenge='';modal.close();await render();notify('Recovery email verified.');return;
+  }
+  if(formId==='profile-avatar-upload'||formId==='profile-avatar-remove'){
+   const remove=formId==='profile-avatar-remove',file=x.photo;
+   if(!remove&&(!(file instanceof File)||!file.size||file.size>131072))throw Error(uiLocale==='ar'?'اختر صورة بحجم لا يزيد عن 128 كيلوبايت.':'Choose an image up to 128 KB.');
+   const extension=remove?'':/\.(png|jpe?g)$/i.exec(file.name)?.[1];
+   if(!remove&&!extension)throw Error('Choose a PNG or JPEG photo.');
+   const response=await fetch('/api/profile-avatar',{method:'POST',body:remove?undefined:file,headers:remove?{'x-uc-avatar-action':'remove'}:{'x-uc-avatar-name':'photo.'+extension},cache:'no-store'});
+   if(!response.ok)throw Error((await response.json()).error||'Photo could not be saved.');
+   await render();return;
   }
   if(formId==='cms-quick-search'){open('Go to a section',cmsSearch(x.query));modal.querySelector('input')?.focus();return;}
   if(formId==='calendar-week'){calendarDoctor=x.doctor;weekStart=x.day;return render();}
