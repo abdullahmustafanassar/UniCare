@@ -70,7 +70,8 @@ export function meteredProfileBucket(db,transport,{now=Date.now,ops=1000,capacit
   },
   async delete(key,{retainReservation=false}={}){
    const id=objectId(key);
-   await reserveOp();
+   // R2 DeleteObject is free. Exhausted read/write quota must not block
+   // owner removal or maintenance cleanup of an already authorized key.
    await transport.delete(id);
    if(!retainReservation)await db.prepare("DELETE FROM records WHERE kind='profile-r2-reservation' AND id=?").bind(id).run();
   }
