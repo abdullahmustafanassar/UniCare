@@ -571,5 +571,29 @@ export const articles = [
     "image": "/blog-photos/A56.webp",
     "reviewedAt": "2026-12-15",
     "publishedAt": "2026-12-15"
+  },
+  {
+    "title": "How to reschedule a clinic appointment",
+    "category": "Appointments",
+    "summary": "Contact the clinic early, ask what will carry over, and get the replacement date confirmed.",
+    "body": "If you cannot make a planned clinic appointment, contact the clinic using the details on your booking confirmation. Have the appointment date, branch and booking reference handy. Say whether you want a different time or whether you no longer need the visit. If you submit the request online, keep a copy of the message or reference number. A request is not the same as a confirmed change.\n\nAsk whether anything from the original booking needs to be arranged again. For example, will a referral or approval still apply on the new date? Is a deposit transferable? If you arranged an interpreter or help getting into the building, check that this help is booked again. Policies vary by facility and insurer, so ask the clinic or insurer directly rather than assuming.\n\nOnce a replacement is offered, confirm the date, time, branch and which clinician or department you are seeing. If the old booking is still showing or you don’t hear back, contact the clinic to check. The linked NHS guide is from the UK; it illustrates the general practice of contacting the facility to rearrange, not a booking process for Egypt.",
+    "source": "https://www.nhs.uk/nhs-services/hospitals/going-into-hospital/outpatients-and-day-patients/",
+    "imageAlt": "A person writes in a large desk calendar with a blue pen.",
+    "imageSource": "https://www.pexels.com/photo/a-person-writing-on-calendar-6172482/",
+    "image": "/blog-photos/A57.webp",
+    "reviewedAt": "2026-12-16",
+    "publishedAt": "2026-12-16"
+  },
+  {
+    "title": "Let someone help with your patient portal without sharing your password",
+    "category": "Health records",
+    "summary": "Ask about a separate caregiver login, choose what to share, and find out how to remove access.",
+    "body": "If you want help booking appointments or reading portal messages, ask the clinic whether it offers a separate login for someone you trust. Some services call it caregiver, delegate or proxy access. Tell the clinic exactly what you need help with. Managing appointments does not necessarily require access to your full health record.\n\nBefore agreeing, find out what the person can see or do, whether access can have an end date, and how you can remove it if you change your mind. Keep your password and sign-in codes private. If the clinic doesn’t offer separate access, ask whether a narrower option is available, such as giving the clinic permission to discuss appointment times with your helper.\n\nThe linked NHS guide explains how separate access can work in England. For a clinic in Egypt, ask the provider directly what it supports and how it verifies consent. Do not assume that any booking platform gives a helper access to records or permission to make healthcare decisions.",
+    "source": "https://www.nhs.uk/nhs-services/gps/health-services-for-someone-else-family-carer-access/give-someone-access-health-services/",
+    "imageAlt": "Close-up of hands using a tablet and laptop at a desk.",
+    "imageSource": "https://www.pexels.com/photo/man-working-with-tablet-and-laptop-15558382/",
+    "image": "/blog-photos/A58.webp",
+    "reviewedAt": "2026-12-16",
+    "publishedAt": "2026-12-16"
   }
 ];
