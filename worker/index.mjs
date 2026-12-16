@@ -513,10 +513,38 @@ async function sitePage(u,env){
  return new Response(html,{status,headers});
 }
 
+const coverURL=(kind,id)=>'/api/cms-cover?kind='+kind+'&id='+encodeURIComponent(id);
+const coverSet=async db=>new Set((await db.prepare("SELECT id FROM records WHERE kind='cms-public-cover'").all()).results.map(x=>x.id));
+const applyCover=(kind,record,coverIds)=>{
+ if(!coverIds.has(kind+':'+record.id))return record;
+ const image=coverURL(kind,record.id);
+ return kind==='article'?{...record,image,imageAlt:''}:{...record,gallery:[{src:image,alt:record.name},...(record.gallery??[])]};
+};
+async function readImageBytes(req,max){
+ const reader=req.body?.getReader();
+ if(!reader)bad('Choose a PNG or JPEG image.');
+ const bytes=new Uint8Array(max);let length=0;
+ try{
+  while(true){
+   const {done,value}=await reader.read();if(done)break;
+   if(length+value.length>max){await reader.cancel();bad('Choose an image up to 128 KB.',413);}
+   bytes.set(value,length);length+=value.length;
+  }
+ }finally{reader.releaseLock();}
+ return bytes.subarray(0,length);
+}
+function encodeImage(bytes){
+ let encoded='';
+ for(let start=0;start<bytes.length;start+=8192)encoded+=String.fromCharCode(...bytes.subarray(start,start+8192));
+ return btoa(encoded);
+}
+
 export default {async fetch(req,env){
  const u=new URL(req.url), path=u.pathname,m=req.method;
  const avatarEnabled=env.PROFILE_AVATAR_FIXTURE==='1'&&!env.PRODUCTION&&['localhost','127.0.0.1','[::1]'].includes(u.hostname);
- const avatarRoute=path==='/api/profile-avatar';
+ const avatarRoute=path==='/api/profile-avatar',coverRoute=path==='/api/cms-cover';
+ const coverEnabled=env.CMS_COVER_FIXTURE==='1'&&!env.PRODUCTION&&['localhost','127.0.0.1','[::1]'].includes(u.hostname);
+ if(coverRoute&&!coverEnabled)return json({error:'Not found.'},404);
  if(avatarRoute&&!avatarEnabled)return json({error:'Not found.'},404);
  if(!path.startsWith('/api/')){return sitePage(u,env);}
  if(path==='/api/template'&&m==='GET'){const k=u.searchParams.get('kind');if(!Object.hasOwn(template,k))return json({error:'Template not found.'},404);return new Response(template[k],{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="unicare-demo-'+k+'.txt"','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow'}});}
@@ -525,7 +553,7 @@ export default {async fetch(req,env){
   if(!env.DB)return json({error:'Database binding is unavailable.'},503);
   if(!['GET','POST'].includes(m))bad('Method not allowed.',405);
   if(m==='POST'&&req.headers.get('origin')&&req.headers.get('origin')!==u.origin)bad('Cross-site request rejected.',403);
-  if(Number(req.headers.get('content-length')??'0')>(avatarRoute?131072:24000))bad('Request is too large.',413);
+  if(Number(req.headers.get('content-length')??'0')>(avatarRoute||coverRoute?131072:24000))bad('Request is too large.',413);
   const db=env.DB;
   if(!seeded)seeded=seed(db,env).then(()=>migrateProfiles(db)).then(()=>migrateCrmNews(db)).catch(e=>{seeded=null;throw e});await seeded;
   const a=await auth(db,req);
@@ -558,11 +586,38 @@ export default {async fetch(req,env){
    await db.prepare('INSERT INTO accounts(id,username,role,display,salt,secret) VALUES (?,?,?,?,?,?)').bind(r.id,name,b.role,r.display,r.salt,r.secret).run();
    return setSession(r);
   }
+  if(coverRoute){
+   const kind=u.searchParams.get('kind'),id=u.searchParams.get('id')||'';
+   if(m==='POST'){require('admin');if(req.headers.get('origin')!==u.origin)bad('Cross-site request rejected.',403);}
+   if(!['article','facility'].includes(kind)||!/^[A-Za-z0-9_-]{1,50}$/.test(id)||isVolumeFixture(id))bad('Record unavailable.',404);
+   const record=await entry(db,kind,id);
+   if(!record||kind==='facility'&&!['Hospital','Clinic'].includes(record.type))bad('Record unavailable.',404);
+   const key=kind+':'+id;
+   if(m==='GET'){
+    if(!record.active)bad('Image unavailable.',404);
+    const saved=await entry(db,'cms-public-cover',key);
+    if(!saved)bad('Image unavailable.',404);
+    return new Response(from64(saved.data),{headers:{'content-type':saved.mime,'cache-control':'no-store','x-content-type-options':'nosniff','cross-origin-resource-policy':'same-origin'}});
+   }
+   if(req.headers.get('x-uc-cover-action')==='remove'){
+    await db.prepare("DELETE FROM records WHERE kind='cms-public-cover' AND id=?").bind(key).run();
+    await audit(db,a,'removed public cover',key);return json({ok:true});
+   }
+   if(!record.active||req.headers.get('x-uc-cover-action')!=='publish')bad('Publish the record before adding a public cover.',409);
+   const surface=kind==='article'?'blog-image':record.type==='Hospital'?'hospital-image':'clinic-image';
+   const content=await readImageBytes(req,131072),mime=profileMediaUploadType(surface,req.headers.get('x-uc-cover-name'),content);
+   if(!mime)bad('Choose a PNG or JPEG image with a matching file extension.',415);
+   const current=await auth(db,req);
+   if(current?.id!==a.id||current.role!=='admin')bad('Sign in again.',401);
+   await db.prepare("INSERT INTO records VALUES ('cms-public-cover',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data").bind(key,JSON.stringify({mime,data:encodeImage(content)})).run();
+   await audit(db,a,'published public cover',key);return json({ok:true},201);
+  }
   if(path==='/api/catalog'&&m==='GET'){
    const [facilities,doctors,insurers,pages,blog]=await Promise.all(['facility','doctor','insurer','page','article'].map(k=>list(db,k)));
-   return json({facilities:facilities.filter(x=>x.active&&!isVolumeFixture(x.id)),doctors:doctors.filter(x=>x.active&&!isVolumeFixture(x.id)).map(({account,...d})=>d),insurers:insurers.filter(x=>x.active),pages:pages.filter(x=>x.active),articles:blog.filter(x=>x.active).map(({body,...x})=>presentArticle(x))});
+   const covers=coverEnabled?await coverSet(db):new Set();
+   return json({facilities:facilities.filter(x=>x.active&&!isVolumeFixture(x.id)).map(x=>applyCover('facility',x,covers)),doctors:doctors.filter(x=>x.active&&!isVolumeFixture(x.id)).map(({account,...d})=>d),insurers:insurers.filter(x=>x.active),pages:pages.filter(x=>x.active),articles:blog.filter(x=>x.active).map(({body,...x})=>applyCover('article',presentArticle(x),covers))});
   }
-  if(path==='/api/article'&&m==='GET'){const r=await entry(db,'article',u.searchParams.get('id'));if(!r?.active)bad('Article not found.',404);return json(presentArticle(r));}
+  if(path==='/api/article'&&m==='GET'){const r=await entry(db,'article',u.searchParams.get('id'));if(!r?.active)bad('Article not found.',404);return json(applyCover('article',presentArticle(r),coverEnabled?await coverSet(db):new Set()));}
   if(path==='/api/availability'&&m==='GET'){
    const d=await entry(db,'doctor',u.searchParams.get('doctor'));if(!d?.active||isVolumeFixture(d.id))bad('Doctor unavailable.',404);
    const rr=await db.prepare("SELECT id,date,time FROM slots WHERE doctor=? AND date||' '||time>? AND "+unblocked+" AND "+unbooked+" ORDER BY date,time LIMIT 120").bind(d.id,cairoNow()).all();return json({slots:rr.results});
@@ -694,24 +749,11 @@ export default {async fetch(req,env){
     await db.prepare("DELETE FROM records WHERE kind='private-avatar' AND id=?").bind(a.id).run();
     return json({ok:true});
    }
-   const max=131072;
-   const reader=req.body?.getReader();
-   if(!reader)bad('Choose a PNG or JPEG image.');
-   const bytes=new Uint8Array(max);let length=0;
-   try{
-    while(true){
-     const {done,value}=await reader.read();if(done)break;
-     if(length+value.length>max){await reader.cancel();bad('Choose a photo up to 128 KB.',413);}
-     bytes.set(value,length);length+=value.length;
-    }
-   }finally{reader.releaseLock();}
    const surface=a.role==='doctor'?'doctor-image':a.role==='patient'?'patient-image':'user-image';
-   const content=bytes.subarray(0,length),mime=profileMediaUploadType(surface,req.headers.get('x-uc-avatar-name'),content);
+   const content=await readImageBytes(req,131072),mime=profileMediaUploadType(surface,req.headers.get('x-uc-avatar-name'),content);
    if(!mime)bad('Choose a PNG or JPEG image with a matching file extension.',415);
-   let encoded='';
-   for(let start=0;start<length;start+=8192)encoded+=String.fromCharCode(...content.subarray(start,start+8192));
    if((await auth(db,req))?.id!==a.id)bad('Sign in again.',401);
-   await db.prepare("INSERT INTO records VALUES ('private-avatar',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data").bind(a.id,JSON.stringify({mime,data:btoa(encoded)})).run();
+   await db.prepare("INSERT INTO records VALUES ('private-avatar',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data").bind(a.id,JSON.stringify({mime,data:encodeImage(content)})).run();
    return json({ok:true},201);
   }
 
@@ -824,7 +866,9 @@ export default {async fetch(req,env){
    }
    if(kind==='audit'){const rr=await db.prepare('SELECT actor,event,subject,created FROM audit ORDER BY created DESC LIMIT 40').all();return json({rows:rr.results});}
    if(![...masters,'contact'].includes(kind))bad('Invalid CMS category.');
-   return json({rows:await list(db,kind)});
+   const rows=await list(db,kind);
+   if(coverEnabled&&['article','facility'].includes(kind)){const covers=await coverSet(db);return json({rows:rows.map(x=>({...x,coverEnabled:kind==='article'||['Hospital','Clinic'].includes(x.type),hasCover:covers.has(kind+':'+x.id)}))});}
+   return json({rows});
   }
   if(path==='/api/cms/bulk'&&m==='POST'){
    require('admin');
