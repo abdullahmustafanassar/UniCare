@@ -1,5 +1,5 @@
 /* Document pilot: isolated loopback Worker. No production path. */
-import {profileUploadType} from './profile-upload-type.mjs';
+import {profileMediaUploadType} from './profile-upload-type.mjs';
 export const profileFileEnabled=(req,env)=>{
  const u=new URL(req.url);
  return env.PRODUCTION!==true&&env.PROFILE_FILES_PREVIEW===true&&!!env.PROFILE_FILES_BUCKET&&
@@ -156,7 +156,8 @@ export async function profileFiles(req,{db,actor,env,reauth}){
   let bytes;
   try{bytes=Uint8Array.from(atob(f.data),c=>c.charCodeAt(0));}catch{pfFail('Invalid test file.');}
   if(bytes.length>pfMimeFileLimit)pfFail('Test file is too large.',413);
-  const mime=profileUploadType(f.name,bytes);
+  const surface=target!==actor.id||actor.role==='patient'?'patient-document':actor.role==='doctor'?'doctor-document':'profile-document';
+  const mime=profileMediaUploadType(surface,f.name,bytes);
   if(!mime)pfFail('Choose a PDF, PNG, JPG or JPEG with a matching extension.',415);
   contents=[{bytes,mime}];
  }else{

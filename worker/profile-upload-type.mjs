@@ -21,3 +21,12 @@ export const profileUploadType=(name,bytes)=>{
  }
  return rules[ext]===detected?detected:null;
 };
+
+// Pass the surface from trusted handler code, never from a request field.
+const imageSurfaces=new Set(['user-image','patient-image','doctor-image','hospital-image','clinic-image','blog-image']);
+const documentSurfaces=new Set(['patient-document','doctor-document','profile-document']);
+export function profileMediaUploadType(surface,name,bytes){
+ if(!imageSurfaces.has(surface)&&!documentSurfaces.has(surface))return null;
+ const mime=profileUploadType(name,bytes);
+ return mime&&(!imageSurfaces.has(surface)||mime==='image/png'||mime==='image/jpeg')?mime:null;
+}
