@@ -58,8 +58,8 @@ export function meteredProfileBucket(db,transport,{now=Date.now,ops=1000,capacit
    await reserveOp();
    // Single SQLite write statement serializes concurrent capacity reservations.
    const r=await db.prepare(`INSERT INTO records(kind,id,data)
-    SELECT 'profile-r2-reservation', ?, CAST(? AS TEXT)
-    WHERE ? + (SELECT COALESCE(SUM(CAST(data AS INTEGER)),0) FROM records WHERE kind='profile-r2-reservation') <= ?`).bind(id,bytes.length,bytes.length,capacity).run();
+    SELECT 'profile-r2-reservation', ?, ?
+    WHERE ? + (SELECT COALESCE(SUM(COALESCE(json_extract(data,'$.bytes'),CAST(data AS INTEGER))),0) FROM records WHERE kind='profile-r2-reservation') <= ?`).bind(id,JSON.stringify({bytes:bytes.length,reservedAt:now()}),bytes.length,capacity).run();
    if(r.meta.changes!==1)throw quotaError();
    await transport.put(id,bytes,options.httpMetadata.contentType);
   },
@@ -68,11 +68,11 @@ export function meteredProfileBucket(db,transport,{now=Date.now,ops=1000,capacit
    await reserveOp();
    return transport.get(id);
   },
-  async delete(key){
+  async delete(key,{retainReservation=false}={}){
    const id=objectId(key);
    await reserveOp();
    await transport.delete(id);
-   await db.prepare("DELETE FROM records WHERE kind='profile-r2-reservation' AND id=?").bind(id).run();
+   if(!retainReservation)await db.prepare("DELETE FROM records WHERE kind='profile-r2-reservation' AND id=?").bind(id).run();
   }
  };
 }
@@ -80,3 +80,51 @@ export function meteredProfileBucket(db,transport,{now=Date.now,ops=1000,capacit
 export const liveProfileRequest=(url,env=process.env)=>env.VERCEL_ENV==='production' &&
  env.UNICARE_PROFILE_DOCUMENTS_LIVE==='1' && url.origin==='https://www.unicareegy.com' &&
  (url.pathname==='/api/profile-files'||/^\/api\/profile-files\/(?:delete|download|grant|template)$/.test(url.pathname));
+
+// Internal maintenance entry point only. Never enumerates the bucket or applies
+// a retention deadline to ready records. One hour exceeds the request lifetime
+// and transport timeout; it is an interrupted-operation grace, not retention.
+export async function reconcilePrivateProfileDocuments(db,bucket,{now=Date.now,limit=10}={}){
+ const ts=now(),after=new Date(ts).toISOString();
+ const grace=60*60*1000,backoff=15*60*1000;
+ if(!Number.isSafeInteger(limit)||limit<1||limit>25)throw Error('Invalid maintenance batch.');
+ const rows=await db.prepare(`SELECT r.id
+ FROM records r LEFT JOIN records f ON f.kind='profile-file' AND f.id=r.id
+ WHERE r.kind='profile-r2-reservation'
+ AND json_extract(r.data,'$.reservedAt')<=?
+ AND coalesce(json_extract(r.data,'$.retryAt'),0)<=?
+ AND (f.id IS NULL OR json_extract(f.data,'$.deletion')='pending')
+ ORDER BY r.id LIMIT ?`).bind(ts-grace,ts,limit).all();
+ let purged=0,pending=0;
+ for(const {id} of rows.results){
+  if(!validKey.test(id))continue;
+  // Claim and schedule retry atomically; a competing/late upload cannot
+  // publish past this tombstone, and a competing sweep cannot double-claim.
+  const claim=await db.batch([
+   db.prepare(`UPDATE records SET data=json_set(data,'$.retryAt',?)
+     WHERE kind='profile-r2-reservation' AND id=?
+     AND json_extract(data,'$.reservedAt')<=?
+     AND coalesce(json_extract(data,'$.retryAt'),0)<=?
+     AND NOT EXISTS (SELECT 1 FROM records WHERE kind='profile-file' AND id=? AND coalesce(json_extract(data,'$.deletion'),'')<>'pending')`)
+      .bind(ts+backoff,id,ts-grace,ts,id),
+   db.prepare(`INSERT OR IGNORE INTO records
+      SELECT 'profile-file',?,? WHERE changes()=1`)
+      .bind(id,JSON.stringify({deletion:'pending',deleted:after,abandoned:true}))
+  ]);
+  if(claim[0].meta.changes!==1)continue;
+  try{
+   // Keep reservation until both bytes and audit transition are confirmed.
+   // Maintenance tombstones must survive any uncertain remote response.
+   await bucket.delete('production/'+id,{retainReservation:true});
+   await db.batch([
+    db.prepare(`UPDATE records SET data=json_set(data,'$.deletion','purged')
+      WHERE kind='profile-file' AND id=? AND json_extract(data,'$.deletion')='pending'`).bind(id),
+    db.prepare(`INSERT OR IGNORE INTO audit VALUES (?,?,?,?,?)`)
+      .bind('profile-private-reconcile:'+id,'profile-maintenance','interrupted profile file deletion reconciled',id,after),
+    db.prepare("DELETE FROM records WHERE kind='profile-r2-reservation' AND id=?").bind(id)
+   ]);
+   purged++;
+  }catch{pending++;}
+ }
+ return {purged,pending};
+}

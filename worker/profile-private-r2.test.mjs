@@ -55,3 +55,35 @@ assert.equal(liveProfileRequest(req,config),true);
 assert.equal(liveProfileRequest(new URL('https://unicare.vercel.app/api/profile-files'),config),false);
 assert.equal(liveProfileRequest(new URL(req.href+'/elsewhere'),config),false);
 console.log('Quota tests passed: byte reservation, lost delete receipt, fail-closed operation exhaustion, rollover and canonical production opt-in.');
+
+const {reconcilePrivateProfileDocuments}=await import('./profile-private-r2.mjs');
+const sq=new DatabaseSync(':memory:');
+sq.exec('CREATE TABLE records (kind TEXT,id TEXT,data TEXT,PRIMARY KEY(kind,id)); CREATE TABLE audit (id TEXT PRIMARY KEY,actor TEXT,event TEXT,subject TEXT,ts TEXT)');
+const prep=(text,args=[])=>({bind(...xs){return prep(text,xs);},execute(){return {meta:sq.prepare(text).run(...args)};},async run(){return this.execute();},async all(){return {results:sq.prepare(text).all(...args)};}});
+const db2={prepare:prep,async batch(q){sq.exec('BEGIN');try{const r=q.map(x=>x.execute());sq.exec('COMMIT');return r;}catch(e){sq.exec('ROLLBACK');throw e;}}};
+const objects=new Map(),deleted=[];
+let failure=true;
+const remote={async put(key,bytes){objects.set(key,bytes);},async delete(key){deleted.push(key);objects.delete(key);if(failure)throw Error('lost deletion response');}};
+const ids=Array.from({length:5},(_,i)=>'00000000-0000-4000-a000-00000000000'+i);
+let countAt=Date.parse('2026-12-16T00:00:00Z');
+const clock=()=>countAt;
+const m=meteredProfileBucket(db2,remote,{now:clock,capacity:10,ops:20});
+for(const k of ids.slice(0,3))await m.put('production/'+k,new Uint8Array(1),opts);
+sq.prepare('INSERT INTO records VALUES (?,?,?)').run('profile-file',ids[0],JSON.stringify({owner:'synthetic'})); // ready
+sq.prepare('INSERT INTO records VALUES (?,?,?)').run('profile-file',ids[2],JSON.stringify({owner:'synthetic',deletion:'pending'}));
+objects.set(ids[4],new Uint8Array(1)); // arbitrary object, never inspect or delete
+countAt+=3601000;
+await m.put('production/'+ids[3],new Uint8Array(1),opts); // not stale
+assert.deepEqual(await reconcilePrivateProfileDocuments(db2,m,{now:clock,limit:1}),{purged:0,pending:1});
+assert.deepEqual(deleted,[ids[1]]);
+assert.equal(sq.prepare("SELECT count(*) n FROM records WHERE kind='profile-r2-reservation'").get().n,4);
+assert.throws(()=>sq.prepare('INSERT INTO records VALUES (?,?,?)').run('profile-file',ids[1],JSON.stringify({owner:'synthetic'})),/UNIQUE/); // publication cannot race past tombstone
+failure=false;
+assert.deepEqual(await reconcilePrivateProfileDocuments(db2,m,{now:clock}),{purged:1,pending:0}); // existing deletion, not retry yet
+countAt+=901000;
+assert.deepEqual(await reconcilePrivateProfileDocuments(db2,m,{now:clock}),{purged:1,pending:0});
+assert.deepEqual(await reconcilePrivateProfileDocuments(db2,m,{now:clock}),{purged:0,pending:0});
+assert.deepEqual(deleted,[ids[1],ids[2],ids[1]]);
+assert.deepEqual([...objects.keys()],[ids[0],ids[4],ids[3]]);
+assert.equal(sq.prepare('SELECT count(*) n FROM audit').get().n,2);
+console.log('Reconciliation tested: stale DB-known keys only, tombstone defeats late publication, failed acknowledgement retains budget, successful retry audits once, ready/fresh/unreserved objects stay untouched.');
