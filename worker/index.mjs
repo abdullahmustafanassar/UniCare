@@ -1,3 +1,4 @@
+import {profileMediaUploadType} from './profile-upload-type.mjs';
 import {profileFileEnabled,profileFiles} from './profile-files.mjs';
 import {isArabicPath, stripLocalePath, ucareLocaleHref, ucLanguageSwitch, ucArabicFooterAndNav, ucArabicIndexedPaths, ucArabicMetadata} from '../public/locale.mjs';
 import {handleAccountRecovery} from './account-recovery.mjs';
@@ -514,6 +515,9 @@ async function sitePage(u,env){
 
 export default {async fetch(req,env){
  const u=new URL(req.url), path=u.pathname,m=req.method;
+ const avatarEnabled=env.PROFILE_AVATAR_FIXTURE==='1'&&!env.PRODUCTION&&['localhost','127.0.0.1','[::1]'].includes(u.hostname);
+ const avatarRoute=path==='/api/profile-avatar';
+ if(avatarRoute&&!avatarEnabled)return json({error:'Not found.'},404);
  if(!path.startsWith('/api/')){return sitePage(u,env);}
  if(path==='/api/template'&&m==='GET'){const k=u.searchParams.get('kind');if(!Object.hasOwn(template,k))return json({error:'Template not found.'},404);return new Response(template[k],{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="unicare-demo-'+k+'.txt"','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow'}});}
  try{
@@ -521,7 +525,7 @@ export default {async fetch(req,env){
   if(!env.DB)return json({error:'Database binding is unavailable.'},503);
   if(!['GET','POST'].includes(m))bad('Method not allowed.',405);
   if(m==='POST'&&req.headers.get('origin')&&req.headers.get('origin')!==u.origin)bad('Cross-site request rejected.',403);
-  if(Number(req.headers.get('content-length')??'0')>24000)bad('Request is too large.',413);
+  if(Number(req.headers.get('content-length')??'0')>(avatarRoute?131072:24000))bad('Request is too large.',413);
   const db=env.DB;
   if(!seeded)seeded=seed(db,env).then(()=>migrateProfiles(db)).then(()=>migrateCrmNews(db)).catch(e=>{seeded=null;throw e});await seeded;
   const a=await auth(db,req);
@@ -676,6 +680,41 @@ export default {async fetch(req,env){
    return json({ok:true});
   }
 
+  if(avatarRoute){
+   if(!a)bad('Sign in to manage your profile photo.',401);
+   if(u.search)bad('Unexpected query parameters.',400);
+   if(m==='GET'){
+    const saved=await entry(db,'private-avatar',a.id);
+    if(!saved)bad('Photo unavailable.',404);
+    return new Response(from64(saved.data),{headers:{'content-type':saved.mime,'cache-control':'private, no-store','x-content-type-options':'nosniff','cross-origin-resource-policy':'same-origin','x-robots-tag':'noindex, nofollow'}});
+   }
+   if(req.headers.get('origin')!==u.origin)bad('Cross-site request rejected.',403);
+   if(isVolumeFixture(a.id))bad('Simulated fixture profiles are read-only.',409);
+   if(req.headers.get('x-uc-avatar-action')==='remove'){
+    await db.prepare("DELETE FROM records WHERE kind='private-avatar' AND id=?").bind(a.id).run();
+    return json({ok:true});
+   }
+   const max=131072;
+   const reader=req.body?.getReader();
+   if(!reader)bad('Choose a PNG or JPEG image.');
+   const bytes=new Uint8Array(max);let length=0;
+   try{
+    while(true){
+     const {done,value}=await reader.read();if(done)break;
+     if(length+value.length>max){await reader.cancel();bad('Choose a photo up to 128 KB.',413);}
+     bytes.set(value,length);length+=value.length;
+    }
+   }finally{reader.releaseLock();}
+   const surface=a.role==='doctor'?'doctor-image':a.role==='patient'?'patient-image':'user-image';
+   const content=bytes.subarray(0,length),mime=profileMediaUploadType(surface,req.headers.get('x-uc-avatar-name'),content);
+   if(!mime)bad('Choose a PNG or JPEG image with a matching file extension.',415);
+   let encoded='';
+   for(let start=0;start<length;start+=8192)encoded+=String.fromCharCode(...content.subarray(start,start+8192));
+   if((await auth(db,req))?.id!==a.id)bad('Sign in again.',401);
+   await db.prepare("INSERT INTO records VALUES ('private-avatar',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data").bind(a.id,JSON.stringify({mime,data:btoa(encoded)})).run();
+   return json({ok:true},201);
+  }
+
   if(path==='/api/profile-detail'){
    const admin=a?.role==='admin';
    require('patient','doctor','admin');
@@ -695,7 +734,7 @@ export default {async fetch(req,env){
   if(path==='/api/profile'&&m==='GET'){
    if(!a)bad('Sign in to view your profile.',401);const d=await db.prepare('SELECT id,name,template,created FROM documents WHERE account=? ORDER BY created DESC').bind(a.id).all();
    const doctors=a.role==='doctor'?(await list(db,'doctor')).filter(x=>x.account===a.id):[];
-   return json({user:safeUser(a),documents:d.results,doctors,documentPilot:profileFileEnabled(req,env),syntheticId:a.id==='demo-patient'?'UC-DEMO-0001':null});
+   return json({user:safeUser(a),documents:d.results,doctors,avatarEnabled,hasAvatar:avatarEnabled&&!!(await entry(db,'private-avatar',a.id)),documentPilot:profileFileEnabled(req,env),syntheticId:a.id==='demo-patient'?'UC-DEMO-0001':null});
   }
   if(path==='/api/consent'&&m==='POST'){require('patient');const b=await body();await db.prepare('UPDATE accounts SET lookup=? WHERE id=?').bind(b.allow===true?1:0,a.id).run();await audit(db,a,'lookup consent changed',a.id);return json({ok:true});}
   if(path==='/api/lookup'&&m==='POST'){
