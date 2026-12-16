@@ -304,3 +304,38 @@ for(const [role,provider] of [['doctor',doctor],['facility',facility]]){
 }
 assert.equal([...objects.keys()].some(k=>k.startsWith('production/')),false);
 console.log('Doctor and facility production uploads require current patient permission, are owner-readable only, and are removed after verification.');
+
+// Exercise authenticated production-mode deletion with the real budget adapter,
+// but local SQLite, a virtual R2 transport, and fictional profile data only.
+const {meteredProfileBucket}=await import('./profile-private-r2.mjs');
+const virtualR2=new Map();
+let deleteCalls=0;
+const metered=meteredProfileBucket(DB,{
+ async put(id,bytes){virtualR2.set(id,bytes);},
+ async get(id){return virtualR2.has(id)?{body:virtualR2.get(id)}:null;},
+ async delete(id){deleteCalls++;if(deleteUnavailable)throw Error('Synthetic R2 outage.');virtualR2.delete(id);}
+},{ops:1});
+const meteredEnv={...production,PROFILE_FILES_BUCKET:metered};
+await status(201,prefix,patient,check,canonical,meteredEnv,canonical);
+const [meteredId]=virtualR2.keys();
+assert.ok(meteredId);
+const meteredDownload=prefix+'/download?id='+meteredId;
+await status(429,meteredDownload,patient,undefined,canonical,meteredEnv,canonical);
+await status(404,prefix+'/delete',other,{id:meteredId},canonical,meteredEnv,canonical);
+assert.equal(deleteCalls,0);
+deleteUnavailable=true;
+try{
+ const response=await status(202,prefix+'/delete',patient,{id:meteredId},canonical,meteredEnv,canonical);
+ assert.deepEqual(await response.json(),{ok:false,pending:true});
+ assert.equal(virtualR2.has(meteredId),true);
+ assert.ok(d.prepare("SELECT 1 FROM records WHERE kind='profile-r2-reservation' AND id=?").get(meteredId));
+ await status(404,meteredDownload,patient,undefined,canonical,meteredEnv,canonical);
+}finally{deleteUnavailable=false;}
+await status(200,prefix+'/delete',patient,{id:meteredId},canonical,meteredEnv,canonical);
+assert.equal(virtualR2.size,0);
+assert.equal(d.prepare("SELECT 1 FROM records WHERE kind='profile-r2-reservation' AND id=?").get(meteredId),undefined);
+await status(200,prefix+'/delete',patient,{id:meteredId},canonical,meteredEnv,canonical);
+assert.equal(deleteCalls,2);
+assert.equal(d.prepare('SELECT count(*) AS n FROM audit WHERE id=?').get('profile-file-delete:'+meteredId).n,1);
+assert.equal(d.prepare("SELECT data FROM records WHERE kind='profile-r2-ops'").get().data,'1');
+console.log('With the production document counter exhausted: owner hide/retry/purge, reserved bytes, exact-key ownership, idempotency and unchanged quota verified.');
