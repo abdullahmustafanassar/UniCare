@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFile} from 'node:fs/promises';
+import worker from '../dist/server/index.js';
+
+const d=new DatabaseSync(':memory:');
+d.exec(await readFile('drizzle/0000_unicare.sql','utf8'));
+const statements=(sql,params=[])=>({bind:(...a)=>statements(sql,a),async first(){return d.prepare(sql).get(...params)},async all(){return {results:d.prepare(sql).all(...params)}},execute(){return {meta:d.prepare(sql).run(...params)}},async run(){return this.execute();}});
+const DB={prepare:statements,async batch(batch){
+ d.exec('BEGIN');try{const result=batch.map(s=>s.execute());d.exec('COMMIT');return result;}catch(e){d.exec('ROLLBACK');throw e;}
+}};
+const base='http://127.0.0.1:8100';
+const actor=(id,role)=>{
+ d.prepare('INSERT INTO accounts(id,username,role,display,salt,secret) VALUES (?,?,?,?,?,?)').run(id,id,role,'Synthetic '+id,'-', '-');
+ const token=crypto.randomUUID();
+ return crypto.subtle.digest('SHA-256',new TextEncoder().encode(token)).then(bytes=>{
+  d.prepare('INSERT INTO sessions VALUES (?,?,?)').run(Buffer.from(bytes).toString('hex'),id,Date.now()+60000);
+  return 'uc_session='+token;
+ });
+};
+
+
+const env={DB,CMS_COVER_FIXTURE:'1'};
+const file=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl64XUAAAAASUVORK5CYII=','base64'));
+const [admin,patient]=await Promise.all([['coveradmin','admin'],['coverpatient','patient']].map(x=>actor(...x)));
+const api=(path,method='GET',cookie,body,extra={},cfg=env,host=base)=>worker.fetch(new Request(host+path,{method,body,headers:{...(cookie?{cookie}:{}),origin:base,'x-uc-cover-action':'publish','x-uc-cover-name':'sample.png',...extra}}),cfg);
+const put=(kind,id,record)=>d.prepare('INSERT OR REPLACE INTO records VALUES (?,?,?)').run(kind,id,JSON.stringify(record));
+await api('/api/catalog');
+const fixtures=[
+ ['facility','CMS-H', {active:true,type:'Hospital',name:'Fictional hospital',gallery:[]}],
+ ['facility','CMS-C', {active:true,type:'Clinic',name:'Fictional clinic',gallery:[]}],
+ ['article','CMS-B', {active:true,title:'Fictional article',body:'Sample article',summary:'Sample introduction'}]
+];
+for(const [kind,id,record] of fixtures){
+ const path='/api/cms-cover?kind='+kind+'&id='+id;
+ put(kind,id,record);
+ assert.equal((await api(path,'GET')).status,404);
+ assert.equal((await api(path,'POST',undefined,file)).status,401);
+ assert.equal((await api(path,'POST',patient,file)).status,403);
+ assert.equal((await api(path,'POST',admin,file,{origin:'https://outside.example'})).status,403);
+ assert.equal((await api(path,'POST',admin,file,{'x-uc-cover-name':'sample.jpg'})).status,415);
+ assert.equal((await api(path,'POST',admin,file,{'x-uc-cover-action':'upload'})).status,409);
+ assert.equal((await api(path,'POST',admin,file)).status,201);
+ const get=await api(path);
+ assert.equal(get.status,200);
+ assert.equal(get.headers.get('content-type'),'image/png');
+ assert.deepEqual(new Uint8Array(await get.arrayBuffer()),file);
+ const cms=(await (await api('/api/cms?kind='+kind,'GET',admin)).json()).rows.find(x=>x.id===id);
+ assert.equal(cms.hasCover,true);
+ const catalog=await (await api('/api/catalog')).json();
+ if(kind==='article'){
+  assert.equal(catalog.articles.find(x=>x.id===id).image,path);
+  assert.equal((await (await api('/api/article?id='+id)).json()).image,path);
+ }else assert.equal(catalog.facilities.find(x=>x.id===id).gallery[0].src,path);
+ put(kind,id,{...record,active:false});
+ assert.equal((await api(path,'GET')).status,404);
+ assert.equal((await api(path,'POST',admin,file)).status,409);
+ assert.equal((await api(path,'POST',admin,undefined,{'x-uc-cover-action':'remove'})).status,200);
+ put(kind,id,record);
+ assert.equal((await api(path,'GET')).status,404);
+ assert.equal((await api(path,'GET',undefined,undefined,{},env,'https://www.unicareegy.com')).status,404);
+ assert.equal((await api(path,'GET',undefined,undefined,{}, {...env,PRODUCTION:true})).status,404);
+}
+assert.equal(d.prepare("SELECT COUNT(*) AS n FROM records WHERE kind='cms-public-cover'").get().n,0);
+console.log('CMS covers: admin only, explicit publish, approved formats, public listing, archive, removal and live disable passed.');
