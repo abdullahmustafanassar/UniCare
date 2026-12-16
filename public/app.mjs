@@ -267,7 +267,7 @@ async function profile(){
   (doctor?'<h3>Clinical affiliations</h3>'+(detail.affiliations.length?'<ul class="uc-profile-affiliations">'+detail.affiliations.map(x=>'<li><strong>'+esc(x.specialty)+'</strong><span>'+esc(x.facility)+'</span><small>Next available: '+esc(x.next)+'</small></li>').join('')+'</ul>':msg('No linked directory listing.')):'')+profileEdit(detail)+'</article>';
   workspace+=accountPanel('about',about);
  }
- if(detail||p.documentPilot)workspace+=accountPanel('documents',(p.documentPilot?profileFilesMarkup(role,uiLocale):'')+(detail?profileDocuments(detail,role):''));
+ if(detail||p.documentPilot)workspace+=accountPanel('documents',(p.documentPilot?profileFilesMarkup(role,uiLocale,p.liveDocumentUploads===true):'')+(detail&&!p.liveDocumentUploads?profileDocuments(detail,role):''));
  if(patient){
   const insurance=detail.coverage?profileFacts(detail.coverage,benefitLabels):msg('No insurance company or plan assigned.');
   workspace+=accountPanel('coverage','<article class="panel"><h2>Assigned insurance</h2>'+insurance+'<p class="hint">Sample benefits only. Booking checks your assignment for the appointment date and facility network.</p></article>'+

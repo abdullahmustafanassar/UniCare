@@ -1,0 +1,7 @@
+# UniCare private document uploads
+
+Only the canonical production hostname and the signed-in user can access the wizard. Private document bytes are stored in the Standard EU R2 bucket. The Vercel service credential has object-only permissions for that bucket. No CDN, public object URL, scanner, or paid service is used. The opt-in reads `UNICARE_PROFILE_DOCUMENTS_LIVE=1`; unsetting it and redeploying stops file traffic without deleting the bucket. Do not copy production secrets to preview environments.
+
+Each file is limited to 2 MiB (up to five selected and sent sequentially). The server checks PDF, PNG and JPEG content against the selected format; this is not a malware scan. Original filenames are not retained. Downloads check the signed-in owner, stored bytes and SHA-256, and return private, non-cached attachments. Providers may add reports to a patient’s record only for a completed visit and an explicit, revocable grant for the linked care team. These grants do not allow viewing or downloading patient files.
+
+The storage meter reserves at most 64 MiB and allows at most 1,000 storage calls per month. The Cloudflare free allowance is account-wide, not guaranteed by the app meter alone. Owner deletion is retryable. On signed-in file list reads, at most one stale interrupted upload/deletion is reconciled per hour; completed files are never expired by this job. The one-hour grace is a recovery threshold, not a document retention policy. No automatic retention deadline for completed patient files is set here.

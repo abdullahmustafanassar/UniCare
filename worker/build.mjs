@@ -13,6 +13,7 @@ const locale=await readFile('public/locale.mjs','utf8');
 const brand=await readFile('worker/email-brand.mjs','utf8');
 const recovery=(await readFile('worker/account-recovery.mjs','utf8')).split('\n').filter(x=>!x.startsWith('import ')).join('\n');
 const profileFiles=await readFile('worker/profile-files.mjs','utf8');
+await cp('worker/profile-upload-type.mjs','dist/server/profile-upload-type.mjs');
 const src=(await readFile('worker/index.mjs','utf8')).split('\n').filter(x=>!x.startsWith('import ')).join('\n');
 await writeFile('dist/server/index.js','const ASSETS='+JSON.stringify(assets)+', initialProviders='+JSON.stringify(providers)+', initialPlans='+JSON.stringify(plans)+', articles='+JSON.stringify(articles)+', legacy='+JSON.stringify(legacy)+', blogPhotos='+JSON.stringify(blogPhotos)+', facilityDetails='+JSON.stringify(facilityDetails)+', referenceFacilities='+JSON.stringify(referenceFacilities)+';\n'+locale+'\n'+brand+'\n'+recovery+'\n'+profileFiles+'\n'+src);
 await cp('.openai/hosting.json','dist/.openai/hosting.json').catch(e=>{if(e.code!=='ENOENT')throw e;});

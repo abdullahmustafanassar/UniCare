@@ -3,6 +3,7 @@ import {promisify} from 'node:util';
 import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import worker, {previewCatalog, canonicalOrigin, referenceDirectory} from '../worker/index.mjs';
+import {liveProfileHost,liveProfileRequest,meteredProfileBucket,privateProfileBucket,reconcilePrivateProfileDocuments} from '../worker/profile-private-r2.mjs';
 import {hostedDatabase} from '../worker/turso.mjs';
 import {contactHandler, contactReady} from '../worker/contact-email.mjs';
 import {installVolumeOnAdminRead,qualifiesVolumeAdminRead,volumeRelease} from '../worker/crm-volume-live.mjs';
@@ -108,7 +109,9 @@ export async function handle(input) {
   const req = new Request(url,input);
   const incoming=new URL(input.url);
   const PRODUCTION=process.env.VERCEL_ENV==='production' && (incoming.pathname!=='/api/unicare' || incoming.searchParams.has('__uc_path'));
-  if (url.pathname==='/api/profile-files'||url.pathname.startsWith('/api/profile-files/')) return Response.json({error:'Not found.'},{status:404,headers:{'cache-control':'no-store','x-robots-tag':'noindex, nofollow'}});
+  const documentPath=url.pathname==='/api/profile-files'||url.pathname.startsWith('/api/profile-files/');
+  const documentBucket=PRODUCTION&&(documentPath?liveProfileRequest(url):url.pathname==='/api/profile'&&liveProfileHost(url))?privateProfileBucket():null;
+  if(documentPath&&!documentBucket) return Response.json({error:'Not found.'},{status:404,headers:{'cache-control':'no-store','x-robots-tag':'noindex, nofollow'}});
   if (url.pathname==='/api/contact-email') return contactHandler(req);
   if (url.pathname==='/sitemap.xml') {
     // Search engine reads must never migrate, seed or rotate database state.
@@ -126,9 +129,17 @@ export async function handle(input) {
   if (!DB && url.pathname.startsWith('/api/')) return missing(req,databaseError);
   await warmCrmRelease(DB,req,PRODUCTION);
   const mayLoadCrmVolume=!!DB && qualifiesVolumeAdminRead(req,{production:PRODUCTION,canonical:canonicalOrigin,seed:process.env.UNICARE_CRM_VOLUME_SEED});
+  const metered=documentBucket&&DB?meteredProfileBucket(DB,documentBucket):null;
   return worker.fetch(req, {
+    PROFILE_FILES_RECONCILE:metered&&documentPath?async()=>{
+      const now=Date.now(),next=now+3600000;
+      const claim=await DB.prepare(`INSERT INTO records VALUES ('internal','profile-r2-reconcile',?)
+        ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data WHERE CAST(records.data AS INTEGER) <= ?`).bind(String(next),now).run();
+      if(claim.meta.changes===1)await reconcilePrivateProfileDocuments(DB,metered,{limit:1});
+    }:null,
     CRM_VOLUME:mayLoadCrmVolume?()=>installVolumeOnAdminRead(DB):null,
-    ASSETS, DB, PRODUCTION, CONTACT_READY:PRODUCTION && contactReady(process.env,url.origin),
+    ASSETS, DB, PRODUCTION,
+    PROFILE_FILES_LIVE:!!metered,PROFILE_FILES_BUCKET:metered, CONTACT_READY:PRODUCTION && contactReady(process.env,url.origin),
     ACCOUNT_RECOVERY: {enabled:process.env.UNICARE_RECOVERY_LIVE,secret:process.env.UNICARE_RECOVERY_SECRET,apiKey:process.env.RESEND_API_KEY,trustProxy:process.env.VERCEL==='1'},
     UNICARE_ADMIN_PASSWORD: process.env.UNICARE_ADMIN_PASSWORD,
     UNICARE_TEST_PASSWORD: process.env.UNICARE_TEST_PASSWORD
@@ -142,11 +153,13 @@ export default async function vercel(req, res) {
   const opts = {method:req.method,headers:new Headers()};
   for (const [k,v] of Object.entries(req.headers)) if (v!=null && k!=='content-length') opts.headers.set(k,Array.isArray(v)?v.join(', '):v);
   if (!['GET','HEAD'].includes(opts.method)) {
+    const normalized=normalizeVercelURL(url);
+    const uploadLimit=normalized?.pathname==='/api/profile-files'&&liveProfileRequest(normalized)&&opts.method==='POST'?3*1024*1024:24000;
     const known = req.body;
     if (Buffer.isBuffer(known) || typeof known==='string') opts.body=known;
     else if (known!==undefined && known!==null) opts.body=JSON.stringify(known);
-    else {const parts=[];let n=0;for await (const p of req){n+=p.length;if(n>24000){res.statusCode=413;res.end('Request is too large.');return;}parts.push(p);}opts.body=Buffer.concat(parts);}
-    if (Buffer.byteLength(opts.body??'')>24000){res.statusCode=413;res.end('Request is too large.');return;}
+    else {const parts=[];let n=0;for await (const p of req){n+=p.length;if(n>uploadLimit){res.statusCode=413;res.end('Request is too large.');return;}parts.push(p);}opts.body=Buffer.concat(parts);}
+    if (Buffer.byteLength(opts.body??'')>uploadLimit){res.statusCode=413;res.end('Request is too large.');return;}
     opts.headers.set('content-length',String(Buffer.byteLength(opts.body??'')));
   }
   const out = await handle(new Request(url,opts));
