@@ -297,12 +297,21 @@ async function reservationQuote(db,patient,b){
  const version=await tokenKey(JSON.stringify([slot.id,doctor.id,facility.id,b.plan,q.plan,q.status,q.approval,snap]));
  return {slot,doctor,facility,q:{...q,patient:due/100,receipt:snap,version},policy};
 }
+// Review rights are assigned explicitly to one synthetic plan. Keep the
+// check in the reservation read/write statement, not only in application code.
+const insuranceReviewScope=plan=>`EXISTS(SELECT 1 FROM records reviewer
+ JOIN accounts actor ON actor.id=reviewer.id AND actor.active=1 AND actor.role='insurer'
+ JOIN sessions session ON session.account_id=actor.id AND session.token=? AND session.expires>?
+ JOIN records policy ON policy.kind='insurer' AND policy.id=json_extract(reviewer.data,'$.plan') AND json_extract(policy.data,'$.active')=1
+ WHERE reviewer.kind='insurance-reviewer' AND reviewer.id=? AND policy.id=${plan})`;
+async function insuranceReviewArgs(req,a){return [await tokenKey(cookie(req)),Date.now(),a.id];}
+const insurerBookingScope="id NOT GLOB 'qa-live-*' AND json_extract(data,'$.status') IN ('In network','Preauthorization required') AND "+insuranceReviewScope("json_extract(bookings.data,'$.planId')");
 async function bookingScope(db,a,p,patient){
  if(a.role==='admin')return true;
  if(a.role==='patient')return patient===a.id;
  if(a.role==='doctor')return (await entry(db,'doctor',p.doctor))?.account===a.id;
  if(a.role==='facility')return (await entry(db,'manager',a.id))?.facility===p.facility;
- return a.role==='insurer'&&!['Self-pay','Out of network'].includes(p.status);
+ return false;
 }
 function permittedActions(a,r,p){
  const role=a.role,state=r.state,f=financial(p,state),actions=[];
@@ -710,9 +719,10 @@ export default {async scheduled(_event,env){await maintainProfileFileFixtures(en
   }
   if(path==='/api/bookings'&&m==='GET'){
    require('patient','doctor','facility','admin','insurer');
-   const scope=({patient:'patient=?',doctor:"EXISTS(SELECT 1 FROM records WHERE kind='doctor' AND id=json_extract(bookings.data,'$.doctor') AND json_extract(data,'$.account')=?)",facility:"json_extract(data,'$.facility')=(SELECT json_extract(data,'$.facility') FROM records WHERE kind='manager' AND id=?)",admin:'1',insurer:"id NOT GLOB 'qa-live-*' AND json_extract(data,'$.status') NOT IN ('Self-pay','Out of network')"})[a.role];
+   const scope=({patient:'patient=?',doctor:"EXISTS(SELECT 1 FROM records WHERE kind='doctor' AND id=json_extract(bookings.data,'$.doctor') AND json_extract(data,'$.account')=?)",facility:"json_extract(data,'$.facility')=(SELECT json_extract(data,'$.facility') FROM records WHERE kind='manager' AND id=?)",admin:'1',insurer:insurerBookingScope})[a.role];
    const stmt=db.prepare('SELECT * FROM bookings WHERE '+scope+' ORDER BY rowid DESC');
-   const rows=(await (['admin','insurer'].includes(a.role)?stmt:stmt.bind(a.id)).all()).results;
+   const args=a.role==='admin'?[]:a.role==='insurer'?await insuranceReviewArgs(req,a):[a.id];
+   const rows=(await stmt.bind(...args).all()).results;
    return json({bookings:rows.map(r=>{const p=JSON.parse(r.data),base={...rowJSON(r),receipt:receipt(p,r.state),financial:financial(p,r.state),actions:isVolumeFixture(r.id)?[]:permittedActions(a,r,p)};
     delete base.patient;delete base.version;delete base.planId;
     if(a.role!=='admin'&&base.events)base.events=base.events.map(({at,role,action})=>({at,role,action}));
@@ -720,10 +730,15 @@ export default {async scheduled(_event,env){await maintainProfileFileFixtures(en
     return base;})});
   }
   if(path==='/api/booking-action'&&m==='POST'){
-   require('patient','doctor','facility','insurer','admin');const b=await body(),r=await db.prepare('SELECT * FROM bookings WHERE id=?').bind(b.id||'').first();
+   require('patient','doctor','facility','insurer','admin');const b=await body();
+   const reviewer=a.role==='insurer';
+   if(reviewer&&req.headers.get('origin')!==u.origin)bad('A same-origin request is required.',403);
+   const reviewerGuard=reviewer?' AND '+insurerBookingScope:'';
+   const reviewArgs=reviewer?await insuranceReviewArgs(req,a):[];
+   const r=await db.prepare('SELECT * FROM bookings WHERE id=?'+reviewerGuard).bind(b.id||'',...reviewArgs).first();
    if(!r||(isVolumeFixture(r.id)&&a.role!=='admin'))bad('Reservation unavailable.',404);
    if(isVolumeFixture(r.id))bad('Simulated fixture reservations are read-only.',409);
-   const p=JSON.parse(r.data);if(!await bookingScope(db,a,p,r.patient))bad('Reservation unavailable.',403);
+   const p=JSON.parse(r.data);if(!reviewer&&!await bookingScope(db,a,p,r.patient))bad('Reservation unavailable.',403);
    if(!permittedActions(a,r,p).includes(b.action))bad('Action unavailable at this stage.',409);
    p.receipt??=receipt(p,r.state);
    let state=r.state,slot=r.slot;const at=new Date().toISOString();
@@ -743,7 +758,7 @@ export default {async scheduled(_event,env){await maintainProfileFileFixtures(en
    (p.events??=[]).push({at,role:a.role,actor:a.id,action:b.action});
    const guard=b.action==='reschedule'?' AND EXISTS(SELECT 1 FROM slots WHERE id=? AND '+unblocked+' AND '+unbooked+')':'';
    const args=[state,slot,JSON.stringify(p),r.id,r.state,r.data];if(guard)args.push(slot);
-   const result=await db.prepare('UPDATE OR IGNORE bookings SET state=?,slot=?,data=? WHERE id=? AND state=? AND data=?'+guard).bind(...args).run();
+   const result=await db.prepare('UPDATE OR IGNORE bookings SET state=?,slot=?,data=? WHERE id=? AND state=? AND data=?'+guard+reviewerGuard).bind(...args,...(reviewer?await insuranceReviewArgs(req,a):[])).run();
    if(!result.meta.changes)bad('Reservation changed. Refresh and retry.',409);
    return json({ok:true});
   }
@@ -795,10 +810,10 @@ export default {async scheduled(_event,env){await maintainProfileFileFixtures(en
   if(path==='/api/lookup'&&m==='POST'){
    require('insurer');const b=await body();
    if(b.id!=='UC-DEMO-0001')bad('Only the fictional identifier UC-DEMO-0001 is accepted. Never enter a real national ID.');
-   await audit(db,a,'sample ID lookup','demo-patient');
-   const p=await db.prepare("SELECT id,display,lookup FROM accounts WHERE id='demo-patient' AND role='patient' AND active=1").first();
-   if(!p?.lookup)bad('This sample patient has not granted lookup consent.',403);
-   const coverage=await assignedCoverage(db,p,await entry(db,'private-profile',p.id)||{});
+   const p=await db.prepare("SELECT p.id,p.display,r.data AS profile FROM accounts p JOIN records r ON r.kind='private-profile' AND r.id=p.id WHERE p.id='demo-patient' AND p.role='patient' AND p.active=1 AND p.lookup=1 AND "+insuranceReviewScope("json_extract(r.data,'$.plan')")).bind(...await insuranceReviewArgs(req,a)).first();
+   if(!p)bad('No consented sample member is available for your assigned plan.',403);
+   await audit(db,a,'sample ID lookup',p.id);
+   const coverage=await assignedCoverage(db,p,JSON.parse(p.profile));
    return json({name:p.display,reference:'UC-DEMO-0001',plan:coverage?.plan||'Unassigned',company:coverage?.company,status:coverage?.status||'Unassigned',note:'Private reports and documents are excluded from lookup.'});
   }
 
@@ -872,7 +887,7 @@ export default {async scheduled(_event,env){await maintainProfileFileFixtures(en
   if(path==='/api/cms'&&m==='GET'){
    require('admin');const kind=u.searchParams.get('kind');
    if(kind==='reference-facility')return json({rows:await referenceDirectory(db)});
-   if(kind==='account'){const rr=await db.prepare('SELECT id,username,display,role,active FROM accounts ORDER BY id').all();const assignmentRows=await db.prepare("SELECT id,json_extract(data,'$.plan') AS plan,json_extract(data,'$.status') AS status FROM records WHERE kind='private-profile'").all();const profiles=new Map(assignmentRows.results.map(p=>[p.id,p]));const plans=await list(db,'insurer');return json({rows:rr.results.map(r=>{const p=profiles.get(r.id),ins=plans.find(i=>i.id===p?.plan);return {...r,qaFixture:isVolumeFixture(r.id),company:ins?.name,plan:ins?.plan,assignmentStatus:p?.status};})});}
+   if(kind==='account'){const rr=await db.prepare('SELECT id,username,display,role,active FROM accounts ORDER BY id').all();const assignmentRows=await db.prepare("SELECT id,json_extract(data,'$.plan') AS plan,json_extract(data,'$.status') AS status FROM records WHERE kind='private-profile'").all();const profiles=new Map(assignmentRows.results.map(p=>[p.id,p]));const plans=await list(db,'insurer'),reviewers=new Map((await list(db,'insurance-reviewer')).map(r=>[r.id,r.plan]));return json({rows:rr.results.map(r=>{const p=profiles.get(r.id),reviewPlan=r.role==='insurer'?reviewers.get(r.id):undefined,ins=plans.find(i=>i.id===(r.role==='insurer'?reviewPlan:p?.plan));return {...r,qaFixture:isVolumeFixture(r.id),company:ins?.name,plan:ins?.plan,assignmentStatus:p?.status,reviewPlan};})});}
    if(kind==='claim'){
     const rr=await db.prepare("SELECT state,data FROM bookings ORDER BY rowid DESC LIMIT 100").all();
     return json({rows:rr.results.map(r=>{const {facilityName,date,approval,claim,plan}=JSON.parse(r.data);return {facilityName,date,approval,claim,plan,reservation:r.state}})});
@@ -882,6 +897,29 @@ export default {async scheduled(_event,env){await maintainProfileFileFixtures(en
    const rows=await list(db,kind);
    if(coverEnabled&&['article','facility'].includes(kind)){const covers=await coverSet(db);return json({rows:rows.map(x=>({...x,coverEnabled:kind==='article'||['Hospital','Clinic'].includes(x.type),hasCover:covers.has(kind+':'+x.id)}))});}
    return json({rows});
+  }
+  if(path==='/api/cms/insurance-reviewer'&&m==='POST'){
+   require('admin');
+   if(req.headers.get('origin')!==u.origin)bad('A same-origin request is required.',403);
+   const {account,plan}=await body();
+   if(typeof account!=='string'||!key(account)||isVolumeFixture(account)||!(plan===null||['0','1','2'].includes(plan)))bad('Select a demo reviewer and an available plan, or remove access.');
+   const reviewer=await db.prepare("SELECT id FROM accounts WHERE id=? AND role='insurer'").bind(account).first();
+   if(!reviewer)bad('Insurance reviewer account not found.',404);
+   const changed=plan===null
+    ?db.prepare("DELETE FROM records WHERE kind='insurance-reviewer' AND id=?").bind(account)
+    :db.prepare(`INSERT INTO records(kind,id,data)
+      SELECT 'insurance-reviewer',?,json_object('plan',?) WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='insurer' AND active=1)
+      AND EXISTS(SELECT 1 FROM records WHERE kind='insurer' AND id=? AND json_extract(data,'$.active')=1)
+      ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data WHERE records.data<>excluded.data`).bind(account,plan,account,plan);
+   const changedAudit=db.prepare('INSERT INTO audit SELECT ?,?,?,?,? WHERE changes()=1').bind(uid(),a.id,plan===null?'removed demo insurance reviewer access':'assigned demo insurance reviewer to plan '+plan,account,new Date().toISOString());
+   const [saved]=await db.batch([changed,changedAudit]);
+   if(plan!==null&&!saved.meta.changes){
+    const current=await db.prepare(`SELECT 1 FROM records r JOIN accounts a ON a.id=r.id AND a.active=1 AND a.role='insurer'
+     JOIN records p ON p.kind='insurer' AND p.id=json_extract(r.data,'$.plan') AND json_extract(p.data,'$.active')=1
+     WHERE r.kind='insurance-reviewer' AND r.id=? AND p.id=?`).bind(account,plan).first();
+    if(!current)bad('Select an active reviewer and active demo plan.',409);
+   }
+   return json({ok:true});
   }
   if(path==='/api/cms/bulk'&&m==='POST'){
    require('admin');

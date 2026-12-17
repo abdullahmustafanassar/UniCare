@@ -393,7 +393,11 @@ function editor(kind,b){
  if(kind==='account'){
   if(!b)return '<p>Select a demo account to enable or disable it. Users create test accounts through registration.</p>';
   if(b.qaFixture)return '<p class="hint">Simulated, read-only profile. Sign-in is disabled.</p>'+(b.detail?profileCard(b.detail,true):'');
-  return (b.detail?profileCard(b.detail,true):'')+'<form id="cms-save" class="stack"><h3>Manage '+esc(b.username)+'</h3><p>Role: '+esc(b.role)+'</p><input type="hidden" name="id" value="'+esc(b.id)+'">'+checkLine('active','Account is active',!!b.active)+'<button class="btn">Save account status</button></form>';
+  const reviewOptions=b.role==='insurer'?opt('','No review access',b.reviewPlan??'')+
+   (b.reviewPlan&&!db.insurers.some(p=>p.id===b.reviewPlan)?opt(b.reviewPlan,'Inactive plan (no access)',b.reviewPlan):'')+
+   db.insurers.map(p=>opt(p.id,p.name+' · '+p.plan,b.reviewPlan)).join(''):'';
+  const reviewer=b.role==='insurer'?'<form id="cms-reviewer-scope" class="stack"><h3>Demo insurance review access</h3><p>This assignment limits simulated prior approvals and claims to one demo plan. It does not connect to an insurer.</p><input type="hidden" name="account" value="'+esc(b.id)+'">'+field('Assigned demo insurance plan',sel('plan',reviewOptions))+'<button class="btn">Save review access</button></form>':'';
+  return (b.detail?profileCard(b.detail,true):'')+'<form id="cms-save" class="stack"><h3>Manage '+esc(b.username)+'</h3><p>Role: '+esc(b.role)+'</p><input type="hidden" name="id" value="'+esc(b.id)+'">'+checkLine('active','Account is active',!!b.active)+'<button class="btn">Save account status</button></form>'+reviewer;
  }
  if(!cmsFields[kind])return '<p>This view is read-only.</p>';
  const fields=cmsFields[kind].map(([k,label,type])=>type==='check'?checkLine(k,label,b?.[k]):field(label, type==='long'?'<textarea name="'+k+'" maxlength="3500">'+esc(b?.[k])+'</textarea>':Array.isArray(type)?sel(k,listOpt(type,b?.[k]??(kind==='facility'&&k==='type'?facilityFilter[cmsKind]:''))):inp(k,b?.[k],type==='number'?'type="number" min="0" max="10000"':'maxlength="350"'))).join('');
@@ -592,6 +596,10 @@ document.addEventListener('submit',async e=>{
   if(formId==='crm-calendar-slot'){
     await api('calendar',{doctor:x.doctor,dates:[x.date],time:x.time,action:x.action});
     modal.close();await render();notify('Calendar slot updated.');return;
+  }
+  if(formId==='cms-reviewer-scope'){
+    await api('cms/insurance-reviewer',{account:x.account,plan:x.plan||null});
+    cmsEditor=cmsEditorKind=null;modal.close();notify('Demo insurance review access saved.');return await render();
   }
   if(formId==='cms-save'){
     const fields={...x,prior:x.prior==='on'};delete fields.id;delete fields.active;
