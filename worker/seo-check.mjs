@@ -158,5 +158,16 @@ assert.equal(share.headers.get('content-type'),'image/png');
 const sharePng=Buffer.from(await share.arrayBuffer());
 assert.deepEqual([sharePng.readUInt32BE(16),sharePng.readUInt32BE(20)],[1200,630]);
 
-assert.match(iconsHtml,/<ul class="uc-social-icons"/);
-for(const platform of ['Facebook','Instagram','X','LinkedIn'])assert.ok(iconsHtml.includes('role="img" aria-label="'+platform+'"'));
+const arrowProfiles={"Facebook":"https://www.facebook.com/arrowbsolutions/","Instagram":"https://www.instagram.com/arrowbsolutions/","LinkedIn":"https://www.linkedin.com/company/arrowbsolutions/","TikTok":"https://www.tiktok.com/@arrowbsolutions","X":"https://x.com/arrowbsolutions"};
+for(const [page,label] of [[iconsHtml,'Follow Arrow Solutions'],[await (await rendered('/ar/')).text(),'تابع آرو سوليوشنز']]){
+ const footer=page.split('<ul class="uc-social-icons" aria-label="'+label+'">')[1]?.split('</ul>')[0];
+ assert.ok(footer);
+ assert.ok(page.includes('<h3>'+label+'</h3>'));
+ assert.equal([...footer.matchAll(/<a class="uc-social-icon"/g)].length,5);
+ assert.equal([...footer.matchAll(/<svg /g)].length,5);
+ for(const [platform,href] of Object.entries(arrowProfiles)){
+  assert.ok(footer.includes('href="'+href+'" aria-label="'+platform+'"'));
+ }
+ assert.equal([...footer.matchAll(/rel="noopener noreferrer"/g)].length,5);
+}
+console.log('All five Arrow Solutions footer icons and profile links passed in English and Arabic.');

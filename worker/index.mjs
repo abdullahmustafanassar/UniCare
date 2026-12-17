@@ -349,14 +349,18 @@ const socialMarks={
  YouTube:'<rect x="3" y="6" width="18" height="12" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path fill="currentColor" d="m10 9 5 3-5 3z"/>',
  TikTok:'<path d="M14 3v11a4.5 4.5 0 1 1-4.5-4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M14 4c1 3 2.5 4.5 6 4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>'
 };
-const footerSocial=rows=>{
- const urls=new Map(rows.filter(x=>x.active&&socialUrl(x.network,x.url)).map(x=>[x.network,socialUrl(x.network,x.url)]));
- const visible=['Facebook','Instagram','X','LinkedIn',...['YouTube','TikTok'].filter(network=>urls.has(network))];
- return '<ul class="uc-social-icons" aria-label="Social profiles">'+visible.map(network=>{
-  const name=escapeHTML(network),icon='<svg viewBox="0 0 24 24" aria-hidden="true">'+socialMarks[network]+'</svg>';
-  const item=urls.has(network)?'<a class="uc-social-icon" href="'+escapeHTML(urls.get(network))+'" aria-label="'+name+'" title="'+name+'" target="_blank" rel="noopener noreferrer">'+icon+'</a>':'<span class="uc-social-icon" role="img" aria-label="'+name+'" title="'+name+'">'+icon+'</span>';
-  return '<li>'+item+'</li>';
- }).join('')+'</ul>';
+const ARROW_SOCIAL={"Facebook":"https://www.facebook.com/arrowbsolutions/","Instagram":"https://www.instagram.com/arrowbsolutions/","LinkedIn":"https://www.linkedin.com/company/arrowbsolutions/","TikTok":"https://www.tiktok.com/@arrowbsolutions","X":"https://x.com/arrowbsolutions"};
+const socialIcons=(profiles,label)=>'<ul class="uc-social-icons" aria-label="'+escapeHTML(label)+'">'+profiles.map(([network,url])=>{
+ const name=escapeHTML(network),icon='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+socialMarks[network]+'</svg>';
+ return '<li><a class="uc-social-icon" href="'+escapeHTML(url)+'" aria-label="'+name+'" title="'+name+'" target="_blank" rel="noopener noreferrer">'+icon+'</a></li>';
+}).join('')+'</ul>';
+const footerSocial=(rows,arabic)=>{
+ const arrow=Object.entries(ARROW_SOCIAL);
+ const isArrowUrl=(network,url)=>Object.hasOwn(ARROW_SOCIAL,network)&&url.replace(/\/$/,'')===ARROW_SOCIAL[network].replace(/\/$/,'');
+ const own=new Map(rows.filter(x=>x.active).map(x=>[x.network,socialUrl(x.network,x.url)]).filter(([network,url])=>url&&!isArrowUrl(network,url)));
+ const heading=arabic?'تابع آرو سوليوشنز':'Follow Arrow Solutions';
+ const ownHeading=arabic?'تابع يوني كير':'Follow UniCare';
+ return (own.size?'<h3>'+ownHeading+'</h3>'+socialIcons([...own],ownHeading):'')+'<h3>'+heading+'</h3>'+socialIcons(arrow,heading);
 };
 const escapeHTML=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const from64=a=>Uint8Array.from(atob(a),c=>c.charCodeAt(0));
@@ -487,7 +491,7 @@ async function sitePage(u,env){
    else if(['/directory','/hospitals','/clinics'].includes(path))content=content.replace(/href="\/facility\//g,'href="/ar/facility/').replace(/<ul class="server-links">/,'<ul class="server-links" lang="en" dir="ltr">');
   }
  }
- const values={TITLE:escapeHTML(path==='/'&&!arabic?heading:heading+(arabic?' | يوني كير مصر':' | UniCare Egypt')),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:footerSocial(social),YEAR:new Date().getUTCFullYear()};
+ const values={TITLE:escapeHTML(path==='/'&&!arabic?heading:heading+(arabic?' | يوني كير مصر':' | UniCare Egypt')),HEADING:escapeHTML(heading),DESCRIPTION:escapeHTML(String(description).replace(/\s+/g,' ').slice(0,170)),ORIGIN:escapeHTML(origin),CANONICAL:escapeHTML(canonical),OGTYPE:ogType,PAGE_CONTENT:content,SOCIAL:footerSocial(social,arabic),YEAR:new Date().getUTCFullYear()};
  const indexable=production && raw===ucareLocaleHref(path,arabic?'ar':'en') && !u.search && status===200 &&
    (arabic?ucArabicIndexedPaths.includes(path):(reviewedArticle || (publicPages.includes(raw) && (raw!=='/blog' || blogReady))));
  values.LANGUAGE_SWITCH=ucLanguageSwitch(path,arabic);
