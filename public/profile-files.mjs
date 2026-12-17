@@ -105,7 +105,10 @@ export function mountProfileFiles(root,api,locale){
     await api('profile-files',{files,...visitArgs});
    }
    form.reset();picked=[];review.replaceChildren();step(0);say(t.saved);await load();
-  }catch{steps[1].disabled=false;say(saved?typed.partial:t.error);}
+  }catch{
+   if(saved)await refresh().catch(()=>{});
+   steps[1].disabled=false;say(saved?typed.partial:t.error);
+  }
  });
  const grants=el.querySelector('[data-pf-grant]');
  grants?.addEventListener('submit',async e=>{

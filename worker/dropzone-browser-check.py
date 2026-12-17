@@ -1,4 +1,5 @@
 """Optional local Chromium regression; run npm run build first, then this file."""
+import argparse
 import base64
 import json
 import os
@@ -6,9 +7,12 @@ from pathlib import Path
 import subprocess
 from playwright.sync_api import sync_playwright, expect
 
+args = argparse.ArgumentParser()
+args.add_argument("--production-parity", action="store_true")
+production = args.parse_args().production_parity
 repo = Path(__file__).resolve().parent.parent
 fixture = subprocess.Popen(
-    ["node", "worker/dropzone-browser-fixture.mjs"], cwd=repo, stdout=subprocess.PIPE, text=True
+    ["node", "worker/dropzone-browser-fixture.mjs"] + (["--production-parity"] if production else []), cwd=repo, stdout=subprocess.PIPE, text=True
 )
 png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl64XUAAAAASUVORK5CYII="
 try:
@@ -18,8 +22,13 @@ try:
         browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"), args=["--no-sandbox"])
         def profile(actor, language="en", no_vendor=False):
             ctx = browser.new_context(viewport={"width": 390 if language == "ar" else 1150, "height": 900})
-            if no_vendor:
-                ctx.route("**/vendor/dropzone-5.9.3.mjs", lambda r: r.abort())
+            def restrict_network(route):
+                target = route.request.url
+                if not target.startswith(base + "/") or (no_vendor and target.endswith("/vendor/dropzone-5.9.3.mjs")):
+                    route.abort()
+                else:
+                    route.continue_()
+            ctx.route("**/*", restrict_network)
             ctx.add_cookies([{"name": "uc_session", "value": sessions[actor], "url": base}])
             page = ctx.new_page()
             page.goto(base + ("/ar" if language == "ar" else "") + "/profile")
@@ -50,10 +59,16 @@ try:
         zone = sect.locator(".uc-dropzone")
         expect(zone).to_be_visible()
         assert zone.evaluate("(el) => el.dropzone.constructor.version") == "5.9.3"
-        sample = ctx.request.get(base + "/api/profile-files/template").body()
+        template = ctx.request.get(base + "/api/profile-files/template")
+        if production:
+            assert template.status == 404, "Test template must never be exposed by the production branch."
+            sample = b"%PDF-1.4\n% Fictional Dropzone browser test file\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
+        else:
+            assert template.ok
+            sample = template.body()
         pdf = base64.b64encode(sample).decode()
         posts = []
-        page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+        page.on("request", lambda r: posts.append(r) if r.method == "POST" else None)
         drop(zone, [["bad.svg", "image/svg+xml", "eA=="]])
         expect(zone.get_by_role("status")).to_contain_text("listed file types")
         drop(zone, [[f"over-{i}.pdf", "application/pdf", pdf] for i in range(6)])
@@ -67,12 +82,31 @@ try:
         expect(sect.locator("[data-pf-review] select")).to_have_count(2)
         save(sect)
         expect(sect.locator("[data-pf-files] a")).to_have_count(2)
-        assert posts == [base + "/api/profile-files"] * 2, posts
+        assert [r.url for r in posts] == [base + "/api/profile-files"] * 2, posts
+        if production:
+            assert [r.post_data_json["files"][0]["name"] for r in posts] == ["document.pdf", "document.png"]
+            entries = ctx.request.get(base + "/api/profile-files").json()
+            assert entries["production"] is True
+            assert {item["name"] for item in entries["items"]} == {"Document.pdf", "Document.png"}
+            for item in entries["items"]:
+                receipt = ctx.request.get(base + "/api/profile-files/download?id=" + item["id"])
+                assert receipt.ok and receipt.headers["cache-control"] == "private, no-store"
+                assert receipt.body() == (sample if item["name"] == "Document.pdf" else base64.b64decode(png))
+            # The first file is saved while the second is rejected; back and
+            # re-review must not queue the successfully saved file a second time.
+            drop(zone, [["saved-first.pdf","application/pdf",pdf],["invalid-second.png","image/png","eA=="]])
+            go(sect); save(sect)
+            expect(sect.locator("[data-pf-review] select")).to_have_count(1)
+            expect(sect.locator("[data-pf-status]")).to_contain_text("Some files were saved")
+            sect.locator("[data-pf-back]").click()
+            expect(zone.get_by_text("invalid-second.png",exact=True)).to_be_visible()
+            expect(zone.get_by_text("saved-first.pdf",exact=True)).to_have_count(0)
+            assert len(ctx.request.get(base + "/api/profile-files").json()["items"]) == 3
         # Extension alone does not authorize a file; backend rejects mismatched content.
         drop(zone, [["wrong.png", "image/png", "eA=="]])
         go(sect); save(sect)
         expect(sect.locator("[data-pf-status]")).to_contain_text("could not be saved")
-        expect(sect.locator("[data-pf-files] a")).to_have_count(2)
+        expect(sect.locator("[data-pf-files] a")).to_have_count(3 if production else 2)
         # Grant provider write access without exposing the owner's file list.
         assert ctx.request.post(base + "/api/profile-files/grant", headers={"Origin":base}, data={"visit":"dzvisit","role":"doctor","allow":True}).ok
         dr_ctx, dr_page = profile("doctor", "ar")
@@ -86,7 +120,7 @@ try:
         expect(dr.locator("[data-pf-form] [data-pf-step='1']")).to_be_visible()
         expect(dr.locator("[data-pf-files] a")).to_have_count(0)
         sect.locator("[data-pf-refresh]").click()
-        expect(sect.locator("[data-pf-files] a")).to_have_count(3)
+        expect(sect.locator("[data-pf-files] a")).to_have_count(4 if production else 3)
         doc_url = sect.locator("[data-pf-files] a").first.get_attribute("href")
         assert dr_ctx.request.get(base+doc_url).status == 404
         assert ctx.request.get(base+doc_url).ok
@@ -135,7 +169,7 @@ try:
         assert ca.request.get(base+"/api/cms-cover?kind=facility&id=DZF").status == 404
         assert ctx.request.get(base+"/__fixture_status").json() == {"objects":0,"media":0}
         browser.close()
-        print("Dropzone 5.9.3: signed-in English desktop + Arabic mobile, document transport, fallback, MIME, grants, profile avatar, CMS cover and cleanup passed.")
+        print(f"Dropzone 5.9.3 ({'production Worker parity' if production else 'loopback preview'}): signed-in English desktop + Arabic mobile, document transport, fallback, MIME, grants, profile avatar, CMS cover and cleanup passed.")
 finally:
     fixture.terminate()
     fixture.wait(timeout=10)
