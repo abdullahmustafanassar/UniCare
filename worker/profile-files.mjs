@@ -16,6 +16,9 @@ const pfCutoffSql=" AND json_extract(data,'$.created')>?";
 const pfExpiredSql=" AND json_type(data,'$.created')='text' AND json_extract(data,'$.created')<=?";
 const pfNotDeleted=" AND json_extract(data,'$.deletion') IS NULL";
 const pfKindSql="kind='profile-file'";
+// Keep pending deletions in the owner's count until cleanup is confirmed.
+const pfOwnerCap=50;
+const pfOwnerDocumentCount="SELECT count(*) AS n FROM records WHERE "+pfKindSql+" AND json_extract(data,'$.owner')=? AND coalesce(json_extract(data,'$.deletion'),'')<>'purged'";
 
 const pfHeaders={'cross-origin-resource-policy':'same-origin','cache-control':'private, no-store','x-robots-tag':'noindex, nofollow','x-content-type-options':'nosniff'};
 const pfJson=(data,status=200)=>Response.json(data,{status,headers:pfHeaders});
@@ -185,8 +188,9 @@ export async function profileFiles(req,{db,actor,env,reauth}){
   if(b.files.some(f=>f.data!==pfEncoded||typeof f.name!=='string'||!/^sample[-a-z0-9_]{0,35}\.pdf$/i.test(f.name)))pfFail('Only 1–5 unchanged synthetic PDFs named sample*.pdf are accepted.');
   contents=b.files.map(()=>({bytes:pfText.encode(pfFixture),mime:'application/pdf'}));
  }
- const count=await db.prepare("SELECT count(*) AS n FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=? AND coalesce(json_extract(data,'$.deletion'),'')<>'purged'").bind(target).first();
- if(count.n+b.files.length>50)pfFail('This test profile has reached its file limit.',409);
+ const atCapacity=async()=>(await db.prepare(pfOwnerDocumentCount).bind(target).first()).n+b.files.length>pfOwnerCap;
+ const quotaExceeded=()=>pfFail('This profile has reached its file limit.',409);
+ if(await atCapacity())quotaExceeded();
  const ids=b.files.map(()=>crypto.randomUUID()),attempted=[];
  try{
   for(const [i,id] of ids.entries()){
@@ -199,24 +203,34 @@ export async function profileFiles(req,{db,actor,env,reauth}){
   const descriptors=production?await Promise.all(contents.map(async({bytes,mime})=>({
    bytes:bytes.length,digest:await pfDigest(bytes),name:'Document.'+({'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[mime])
   }))):[];
-  // The production visit grant must still match at the manifest write, not just before it.
-  // A revocation between the last async read and the write cannot publish the upload.
-  if(production&&b.visit){
-   const scope=actor.role==='doctor'
-    ?"json_extract(d.data,'$.account')=?"
-    :"f.id=(SELECT json_extract(data,'$.facility') FROM records WHERE kind='manager' AND id=?)";
-   const currentRecipient=actor.role==='doctor'?"json_extract(d.data,'$.account')":"f.id";
+  // Enforce the owner cap inside the same SQLite write that publishes the
+  // production manifest. The earlier check saves storage requests but cannot
+  // distinguish simultaneous uploads to the same owner's final slot.
+  if(production){
    const id=ids[0],f=b.files[0],mime=contents[0].mime,d=descriptors[0];
    const manifest=JSON.stringify({owner:target,by:actor.id,category:f.category,mime,created:now,...d});
-   const written=await db.batch([
-    db.prepare("INSERT INTO records SELECT 'profile-file',?,? WHERE EXISTS ("+pfVisitSql+
+   let eligibility='',params=[];
+   if(b.visit){
+    const scope=actor.role==='doctor'
+     ?"json_extract(d.data,'$.account')=?"
+     :"f.id=(SELECT json_extract(data,'$.facility') FROM records WHERE kind='manager' AND id=?)";
+    const currentRecipient=actor.role==='doctor'?"json_extract(d.data,'$.account')":"f.id";
+    // Check the visit grant at the actual write, not only before storage.
+    eligibility=" AND EXISTS ("+pfVisitSql+
      " AND b.id=? AND b.patient=? AND "+scope+" AND EXISTS (SELECT 1 FROM records g WHERE g.kind='profile-file-grant' AND g.id=?"+
-     " AND json_extract(g.data,'$.patient')=p.id AND json_extract(g.data,'$.scope')="+currentRecipient+" AND json_extract(g.data,'$.expires')>?))")
-     .bind(id,manifest,b.visit,target,actor.id,pfGrantId(b.visit,actor.role),Date.now()),
+     " AND json_extract(g.data,'$.patient')=p.id AND json_extract(g.data,'$.scope')="+currentRecipient+" AND json_extract(g.data,'$.expires')>?))";
+    params=[b.visit,target,actor.id,pfGrantId(b.visit,actor.role),Date.now()];
+   }
+   const written=await db.batch([
+    db.prepare("INSERT INTO records SELECT 'profile-file',?,? WHERE ("+pfOwnerDocumentCount+") < ?"+eligibility)
+     .bind(id,manifest,target,pfOwnerCap,...params),
     db.prepare('INSERT INTO audit SELECT ?,?,?,?,? WHERE changes()=1')
      .bind(crypto.randomUUID(),actor.id,'profile document uploaded',id,now)
    ]);
-   if(written[0].meta.changes!==1)pfFail('Upload permission is no longer available.',403);
+   if(written[0].meta.changes!==1){
+    if(b.visit&&await pfTarget(db,current,b.visit)!==target)pfFail('Upload permission is no longer available.',403);
+    quotaExceeded();
+   }
   }else{
    await db.batch(b.files.flatMap((f,i)=>[
     db.prepare("INSERT INTO records VALUES ('profile-file',?,?)").bind(ids[i],JSON.stringify({owner:target,by:actor.id,name:f.name,category:f.category,mime:contents[i].mime,created:now,...(descriptors[i]||{})})),
