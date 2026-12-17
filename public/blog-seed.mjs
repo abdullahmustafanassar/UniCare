@@ -595,5 +595,29 @@ export const articles = [
     "image": "/blog-photos/A58.webp",
     "reviewedAt": "2026-12-16",
     "publishedAt": "2026-12-16"
+  },
+  {
+    "title": "Bring the scan and the report to your next clinician",
+    "category": "Health records",
+    "summary": "Ask which previous imaging is needed and how the receiving clinic can open it.",
+    "body": "When a clinician asks for a previous scan, check whether they need the written radiology report, the original images, or both. The report is the radiologist’s written interpretation. The image files are separate and can help the care team compare the earlier study with newer imaging. A phone photo of a printed image may not include all the views the clinician needs.\n\nStart with the facility that performed the exam. Give the exam date, type and body area, then ask how to request the full study and its report. Check with the receiving clinic before you travel: can it accept a secure link, a disc or a transfer directly from the other facility? If the clinic asks for DICOM, ask the imaging center for files in that standard medical-imaging format.\n\nUse the facility’s approved transfer method and verify the recipient first. If the original records are delayed, tell the receiving clinic what you already have and ask whether to keep the appointment. The linked ACR and RSNA guide explains the distinction between reports and images; its US access rules and service options do not apply automatically in Egypt.",
+    "source": "https://www.radiologyinfo.org/en/info/article-your-medical-images",
+    "imageAlt": "A hand uses a stylus to point at an X-ray displayed on a tablet.",
+    "imageSource": "https://www.pexels.com/photo/close-up-shot-of-a-doctor-showing-the-result-of-an-x-ray-on-tablet-computer-8376217/",
+    "image": "/blog-photos/A59.webp",
+    "reviewedAt": "2026-12-17",
+    "publishedAt": "2026-12-17"
+  },
+  {
+    "title": "Why clinic staff may ask for your name and birth date again",
+    "category": "Appointments",
+    "summary": "Two identifiers help staff match you to the right record and order.",
+    "body": "You may give your name at reception and be asked for it again before a test or procedure. This is a safety check, not a sign that something has gone wrong. The World Health Organization recommends verifying identity with at least two identifiers, such as your full name and date of birth. A room or bed number is not a substitute.\n\nWhen asked, state your details rather than just agreeing with a name someone reads out. If the name on a label is someone else’s, or your date of birth is wrong, point it out before the test or procedure continues and ask staff to check the order and the record. If your name has more than one spelling in Arabic or English, mention that at check-in so staff can confirm which version appears in your record.\n\nThe care team is responsible for verifying identity. If you are uncomfortable saying personal details where others can hear, ask whether staff can check them more discreetly. Egypt’s facilities may use different forms or identifiers; ask the facility what it needs rather than sending ID documents through an unverified account.",
+    "source": "https://www.who.int/docs/default-source/patient-safety/patient-safety-solutions/ps-solution2-patient-identification.pdf",
+    "imageAlt": "A receptionist and a visitor speak across a desk beside an open appointment book.",
+    "imageSource": "https://www.pexels.com/photo/woman-at-reception-desk-showing-a-calendar-to-a-man-6809657/",
+    "image": "/blog-photos/A60.webp",
+    "reviewedAt": "2026-12-17",
+    "publishedAt": "2026-12-17"
   }
 ];
