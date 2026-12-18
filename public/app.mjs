@@ -1,3 +1,4 @@
+import {mountDropzonePicker,disposeDropzonePickers} from './dropzone-picker.mjs';
 import {profileFilesMarkup,mountProfileFiles} from './profile-files.mjs';
 import {isArabicPath, stripLocalePath, ucareLocaleHref, translateUI, ucLocalizeDom, ucArabicMetadata} from './locale.mjs';
 import {enquiryMarkup,setupEnquiry} from './contact.mjs';
@@ -44,11 +45,18 @@ async function api(path,body){const response=await fetch('/api/'+path,body===und
  const data=await response.json().catch(()=>({error:'Could not read the server response.'}));if(!response.ok)throw Error(data.error||'Request failed.');return data;}
 const reload=async()=>{db=await api('catalog')};
 function notify(s){const copy=present(s);$('notice').textContent=copy;setTimeout(()=>{if($('notice').textContent===copy)$('notice').textContent=''},4200)}
+modal.addEventListener('close',()=>{
+ if(modal.open)return;
+ disposeDropzonePickers(modal);
+ const photo=modal.querySelector('#cms-cover-publish input[type=file]');if(photo)photo.value='';
+});
 function open(title,body,wide=false){
+ disposeDropzonePickers(modal);
  modal.classList.toggle('crm-dialog',wide);
  modal.innerHTML='<div class="head-row"><h2 id="dialog-title">'+esc(present(title))+'</h2>'+button('Close','close','','ghost')+'</div>'+(wide?'<div class="crm-dialog-notice" aria-live="polite"></div>':'')+body;
  initCrm(modal);
  if(!modal.open)modal.showModal();
+ mountDropzonePicker(modal.querySelector('#cms-cover-publish input[type=file]'),{locale:uiLocale,count:1,maxBytes:131072});
 }
 function initCrm(root){
  mountCrmTables(root,{onError:notify,onArchive:(kind,ids,skipped,clear)=>{
@@ -510,7 +518,7 @@ function cmsLayout(nav,content){
 async function render(keepPublicFallback=false){
  const [r,id]=route(),t=++token,sidebarScroll=main.querySelector('.cms-side .crm-flat-nav')?.scrollTop??0;navRender(r);
  const views={home,about,contact,insurance,hospitals:()=>directory('hospitals'),clinics:()=>directory('clinics'),directory:()=>directory('directory'),facility:()=>facility(id),doctor:()=>doctor(id),blog,article:()=>article(id),login,'reset-password':resetPassword,register,profile,health,bookings:bookingsPage,cms};
- try{const w=await (views[r]??home)();if(t===token){main.innerHTML=w;localize(main);if(r==='cms'){initCrm(main);mountDashboard(main);const sidebar=main.querySelector('.cms-side .crm-flat-nav');if(sidebar){sidebar.scrollTop=sidebarScroll;const item=sidebar.querySelector('[aria-current=page]');if(item&&sidebar.clientHeight){const top=sidebar.getBoundingClientRect(),entry=item.getBoundingClientRect();sidebar.scrollTop+=entry.bottom>top.bottom?entry.bottom-top.bottom:entry.top<top.top?entry.top-top.top:0;}}}if(r==='home')animateInsights();if(r==='profile'){mountAccountProfile(main);mountProfileFiles(main,api,uiLocale);}if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
+ try{const w=await (views[r]??home)();if(t===token){disposeDropzonePickers(main);main.innerHTML=w;localize(main);if(r==='cms'){initCrm(main);mountDashboard(main);const sidebar=main.querySelector('.cms-side .crm-flat-nav');if(sidebar){sidebar.scrollTop=sidebarScroll;const item=sidebar.querySelector('[aria-current=page]');if(item&&sidebar.clientHeight){const top=sidebar.getBoundingClientRect(),entry=item.getBoundingClientRect();sidebar.scrollTop+=entry.bottom>top.bottom?entry.bottom-top.bottom:entry.top<top.top?entry.top-top.top:0;}}}if(r==='home')animateInsights();if(r==='profile'){mountAccountProfile(main);mountProfileFiles(main,api,uiLocale);mountDropzonePicker(main.querySelector('#profile-avatar-upload input[type=file]'),{locale:uiLocale,count:1,maxBytes:131072});}if(r==='contact')setupEnquiry(main.querySelector('#general-contact'));document.dispatchEvent(new Event('unicare:render'));}}
  catch(e){if(t===token&&!keepPublicFallback){main.innerHTML=mast('UniCare','Could not open this page',e.message)+section(link('Back to home','home'));localize(main);}}
 }
 function navigate(r){if(modal.open)modal.close();const to=pagePath(r);if(location.pathname+location.search===to)render();else location.assign(to);}
