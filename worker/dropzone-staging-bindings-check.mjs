@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {stagingDocumentBindings as select} from './dropzone-staging-bindings.mjs';
+const account='a'.repeat(32);
+const pins=Object.freeze({origin:'https://unicare-uploads-staging.example.com',projectId:'prj_Test123',databaseHost:'unicare-uploads-staging-test.aws-eu-central-1.turso.io',bucket:'unicare-uploads-staging-test',r2Account:account});
+const env={VERCEL_ENV:'preview',VERCEL_PROJECT_ID:pins.projectId,UNICARE_STAGING_DOCUMENTS:'1',UNICARE_STAGING_TURSO_URL:'libsql://'+pins.databaseHost,UNICARE_STAGING_TURSO_TOKEN:'test-only',UNICARE_STAGING_R2_BUCKET:pins.bucket,UNICARE_STAGING_R2_ACCOUNT:account,UNICARE_STAGING_R2_KEY_ID:'b'.repeat(32),UNICARE_STAGING_R2_KEY_SECRET:'c'.repeat(64)};
+const call=(path='/api/profile-files',e=env,p=pins)=>select(pins.origin+path,e,p);
+for(const path of ['/api/profile','/api/profile-files','/api/profile-files/download','/api/profile-files/delete','/api/profile-files/grant'])assert.equal(call(path)?.bucket.name,pins.bucket);
+for(const path of ['/','/api/profile-files/template','/api/profile-files/download/','/api/profile-files/other','/api/unicare?__uc_path=/api/profile-files']) assert.equal(call(path),null);
+assert.equal(select('https://www.unicareegy.com/api/profile-files',env,pins),null);
+assert.equal(call(undefined,env,{...pins}),null);
+for(const [key,val] of Object.entries({VERCEL_ENV:'production',VERCEL_PROJECT_ID:'prj_other',UNICARE_STAGING_DOCUMENTS:'0',UNICARE_STAGING_TURSO_URL:'https://other.turso.io/',UNICARE_STAGING_TURSO_TOKEN:'',UNICARE_STAGING_R2_BUCKET:'unicare-profile-documents-eu',UNICARE_STAGING_R2_ACCOUNT:'x'.repeat(32),UNICARE_STAGING_R2_KEY_ID:'',UNICARE_STAGING_R2_KEY_SECRET:'',PROFILE_R2_ACCOUNT:'',TURSO_DATABASE_URL:'',UNICARE_PROFILE_DOCUMENTS_LIVE:'0'}))assert.equal(call(undefined,{...env,[key]:val}),null,key);
+for(const uri of ['http://'+pins.databaseHost,'https://'+pins.databaseHost+'?x=1','https://u:p@'+pins.databaseHost,'https://'+pins.databaseHost+':8080','https://'+pins.databaseHost+'/extra'])assert.equal(call(undefined,{...env,UNICARE_STAGING_TURSO_URL:uri}),null,uri);
+console.log('29 staging binding checks passed');
