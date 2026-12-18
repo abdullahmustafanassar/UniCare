@@ -141,3 +141,9 @@ dialog.crm-dialog{width:min(850px,calc(100vw - 28px));max-width:calc(100vw - 28p
 /* Match Arrow’s Manrope body, Space Grotesk display and Cairo Arabic system. */
 :root:lang(ar),:root[dir=rtl]{font-family:var(--font-brand-ar);--font-brand-display:var(--font-brand-ar)}
 :where(h1,h2,h3){font-family:var(--font-brand-display)}
+
+.uc-dropzone{padding:1rem;border:2px dashed currentColor;border-radius:.75rem;text-align:start;overflow-wrap:anywhere}
+.uc-dropzone[hidden],.uc-dropzone [hidden]{display:none}
+.uc-dropzone.dz-drag-hover{border-style:solid;outline:2px solid currentColor;outline-offset:2px}
+.uc-dropzone ul{margin-block:.5rem;padding-inline-start:1.4rem}
+.uc-dropzone-status:not(:empty){display:block;margin-block-start:.5rem}
