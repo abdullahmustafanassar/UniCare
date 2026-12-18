@@ -54,8 +54,28 @@ export async function rotateDemoAdmin(DB, env = process.env) {
       " ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data").bind(JSON.stringify({version}),version),
   ]);
 }
+// Vercel can inject the same integration variables into Preview and Production.
+export function previewTursoCredentials(env) {
+  const url=env.UNICARE_PREVIEW_TURSO_DATABASE_URL;
+  const token=env.UNICARE_PREVIEW_TURSO_AUTH_TOKEN;
+  if (!url || !token || token===env.TURSO_AUTH_TOKEN) return null;
+  try {
+    const address=new URL(url);
+    const genericHost=env.TURSO_DATABASE_URL ? new URL(env.TURSO_DATABASE_URL).hostname : null;
+    if (!['libsql:', 'https:'].includes(address.protocol) || !address.hostname ||
+        address.hostname===genericHost || address.username || address.password ||
+        address.port || address.pathname!=='/' && address.pathname!=='' || address.search || address.hash) return null;
+    return {TURSO_DATABASE_URL:url,TURSO_AUTH_TOKEN:token};
+  } catch {
+    return null;
+  }
+}
 async function database() {
-  if (db === undefined) db = hostedDatabase();
+  if (db === undefined) {
+    const preview=process.env.VERCEL_ENV==='preview';
+    const credentials=preview ? previewTursoCredentials(process.env) : process.env;
+    db=credentials ? hostedDatabase(credentials) : null;
+  }
   if (!db) return null;
   if (!init) init = migrate(db).then(() => rotateDemoAdmin(db)).catch(e => {init = null; throw e});
   await init;
