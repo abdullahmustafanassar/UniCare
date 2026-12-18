@@ -32,20 +32,25 @@ sql.exec('CREATE TABLE records (kind TEXT,id TEXT,data TEXT,PRIMARY KEY(kind,id)
 const db={prepare(text){return {bind(...args){return {run:async()=>({meta:sql.prepare(text).run(...args)})}}}}};
 let tick=Date.parse('2026-12-31T00:00:00Z'), fail=false;
 const transport={async put(){},async get(){},async delete(){if(fail)throw Error('lost receipt');}};
-const b2=meteredProfileBucket(db,transport,{now:()=>tick,ops:6,capacity:2});
+const b2=meteredProfileBucket(db,transport,{now:()=>tick,ops:2,capacity:2});
 const key='production/'+id;
 const key2='production/00000000-0000-4000-a000-000000000002';
 const opts={httpMetadata:{contentType:'application/pdf'}};
 await b2.put(key,new Uint8Array(2),opts);
 await assert.rejects(b2.put(key2,new Uint8Array(1),opts),{code:429});
+await assert.rejects(b2.get(key),{code:429});
 fail=true;
 await assert.rejects(b2.delete(key),/lost receipt/);
 await assert.rejects(b2.put(key2,new Uint8Array(1),opts),{code:429});
+assert.equal(sql.prepare("SELECT count(*) n FROM records WHERE kind='profile-r2-reservation'").get().n,1);
 fail=false;
 await b2.delete(key);
-await b2.put(key2,new Uint8Array(2),opts);
-await assert.rejects(b2.get(key2),{code:429});
+assert.equal(sql.prepare("SELECT count(*) n FROM records WHERE kind='profile-r2-reservation'").get().n,0);
+assert.equal(sql.prepare("SELECT data FROM records WHERE kind='profile-r2-ops' AND id='2026-12'").get().data,'2');
+await assert.rejects(b2.get(key),{code:429});
+await assert.rejects(b2.put(key2,new Uint8Array(2),opts),{code:429});
 tick=Date.parse('2027-01-01T00:00:00Z');
+await b2.put(key2,new Uint8Array(2),opts);
 await b2.get(key2);
 await assert.rejects(b2.put(key,new Uint8Array(1),opts),{code:429});
 const config={VERCEL_ENV:'production',UNICARE_PROFILE_DOCUMENTS_LIVE:'1'};
@@ -67,13 +72,14 @@ const remote={async put(key,bytes){objects.set(key,bytes);},async delete(key){de
 const ids=Array.from({length:5},(_,i)=>'00000000-0000-4000-a000-00000000000'+i);
 let countAt=Date.parse('2026-12-16T00:00:00Z');
 const clock=()=>countAt;
-const m=meteredProfileBucket(db2,remote,{now:clock,capacity:10,ops:20});
+const m=meteredProfileBucket(db2,remote,{now:clock,capacity:10,ops:4});
 for(const k of ids.slice(0,3))await m.put('production/'+k,new Uint8Array(1),opts);
 sq.prepare('INSERT INTO records VALUES (?,?,?)').run('profile-file',ids[0],JSON.stringify({owner:'synthetic'})); // ready
 sq.prepare('INSERT INTO records VALUES (?,?,?)').run('profile-file',ids[2],JSON.stringify({owner:'synthetic',deletion:'pending'}));
 objects.set(ids[4],new Uint8Array(1)); // arbitrary object, never inspect or delete
 countAt+=3601000;
 await m.put('production/'+ids[3],new Uint8Array(1),opts); // not stale
+await assert.rejects(m.put('production/'+ids[4],new Uint8Array(1),opts),{code:429});
 assert.deepEqual(await reconcilePrivateProfileDocuments(db2,m,{now:clock,limit:1}),{purged:0,pending:1});
 assert.deepEqual(deleted,[ids[1]]);
 assert.equal(sq.prepare("SELECT count(*) n FROM records WHERE kind='profile-r2-reservation'").get().n,4);
@@ -86,4 +92,5 @@ assert.deepEqual(await reconcilePrivateProfileDocuments(db2,m,{now:clock}),{purg
 assert.deepEqual(deleted,[ids[1],ids[2],ids[1]]);
 assert.deepEqual([...objects.keys()],[ids[0],ids[4],ids[3]]);
 assert.equal(sq.prepare('SELECT count(*) n FROM audit').get().n,2);
+assert.equal(sq.prepare("SELECT data FROM records WHERE kind='profile-r2-ops'").get().data,'4');
 console.log('Reconciliation tested: stale DB-known keys only, tombstone defeats late publication, failed acknowledgement retains budget, successful retry audits once, ready/fresh/unreserved objects stay untouched.');
