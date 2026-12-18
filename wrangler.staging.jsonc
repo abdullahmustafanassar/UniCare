@@ -1,0 +1,40 @@
+{
+  "name": "unicare-uploads-staging",
+  "main": "staging/worker.mjs",
+  "compatibility_date": "2026-12-09",
+  "workers_dev": true,
+  "preview_urls": false,
+  "build": {
+    "command": "node staging/build.mjs"
+  },
+  "vars": {
+    "UC_STAGE_GATE": "15e041dcd243e572d59bd6835a98e806357eb46a00eefdae51a9a7ca84bb6c00",
+    "UC_STAGE_UNTIL": "2026-12-19T15:23:33.389Z",
+    "UC_STAGE_PATIENT": "74887322b31fc06ea953ff955305e6fe3603406ed2a86daeee5c4f0344ca9a03",
+    "UC_STAGE_OTHER": "43be655e27e6d41ebef63d3f5ffbb85f1ffbf8ca75238dfca47ad6f29b176a4e",
+    "UC_STAGE_DOCTOR": "b31a885e16ada19a70559d0053e5f68f2165acfa919989f225fa73eee61ebf77"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "UC_STAGE_DB",
+        "class_name": "UniCareStageDB"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "UniCareStageDB"
+      ]
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "UC_STAGE_BUCKET",
+      "bucket_name": "unicare-uploads-staging-eu",
+      "jurisdiction": "eu"
+    }
+  ]
+}

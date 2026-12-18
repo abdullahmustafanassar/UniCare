@@ -1,0 +1,11 @@
+import {readFile,writeFile} from 'node:fs/promises';
+await import('../worker/build.mjs');
+const f=new URL('../dist/server/index.js',import.meta.url);
+const s=await readFile(f,'utf8');
+const cut=s.indexOf(', initialProviders=');
+if(!s.startsWith('const ASSETS=')||cut<0)throw Error('Unexpected Worker build format');
+const a=JSON.parse(s.slice(13,cut));
+const allowed=Object.fromEntries(Object.entries(a).filter(([path])=>/\.(?:mjs|css|html|svg|ico)$/.test(path)));
+await writeFile(f,'const ASSETS='+JSON.stringify(allowed)+s.slice(cut));
+const sql=await readFile(new URL('../drizzle/0000_unicare.sql',import.meta.url),'utf8');
+await writeFile(new URL('../dist/server/stage-schema.mjs',import.meta.url),'export default '+JSON.stringify(sql.split('--> statement-breakpoint').map(x=>x.trim()).filter(Boolean))+';\n');
