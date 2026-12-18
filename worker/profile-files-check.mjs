@@ -304,3 +304,46 @@ for(const [role,provider] of [['doctor',doctor],['facility',facility]]){
 }
 assert.equal([...objects.keys()].some(k=>k.startsWith('production/')),false);
 console.log('Doctor and facility production uploads require current patient permission, are owner-readable only, and are removed after verification.');
+
+// Make both requests finish writing bytes before either publishes its manifest.
+const capDocs=Array.from({length:49},()=>crypto.randomUUID());
+const statusLive=(code,path,c,b)=>status(code,path,c,b,canonical,production,canonical);
+const capCheck=(c,b)=>req(prefix,c,b,canonical,production,canonical);
+const countOwned=d.prepare("SELECT count(*) AS n FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=? AND coalesce(json_extract(data,'$.deletion'),'')<>'purged'");
+const capPatient=await actor('pfcap','patient'),capVisit='pfcapvisit';
+d.prepare('INSERT INTO slots VALUES (?,?,?,?)').run('pfcapslot','PFD','2025-11-01','11:00');
+d.prepare('INSERT INTO bookings VALUES (?,?,?,?,?)').run(capVisit,'pfcap','pfcapslot','Attended',JSON.stringify({doctor:'PFD',facility:'PFF'}));
+const capGrant=(role,allow)=>statusLive(200,prefix+'/grant',capPatient,{visit:capVisit,role,allow});
+for(const [i,id] of capDocs.entries())put.run('profile-file',id,JSON.stringify({owner:'pfcap',name:'Fixture.pdf',category:'report',created:new Date().toISOString(),...(i===0?{deletion:'pending'}:{})}));
+await capGrant('doctor',true);
+await capGrant('facility',true);
+for(const rival of [[capPatient,check],[doctor,{...check,visit:capVisit}],[facility,{...check,visit:capVisit}]]){
+
+ const priorAudit=d.prepare("SELECT count(*) AS n FROM audit WHERE event='profile document uploaded'").get().n;
+ let arrived=0,release;
+ const both=new Promise(r=>{release=r;});
+ const waitForBoth=AbortSignal.timeout(4000);
+ afterPut=async()=>{
+  if(++arrived===2)release();
+  await Promise.race([both,new Promise((_,reject)=>waitForBoth.addEventListener('abort',()=>reject(Error('Both test uploads did not reach storage.')),{once:true}))]);
+ };
+ const responses=await Promise.all([capCheck(capPatient,check),capCheck(...rival)]);
+ afterPut=null;
+ assert.equal(arrived,2);
+ assert.deepEqual(responses.map(r=>r.status).sort(),[201,409]);
+ assert.equal(countOwned.get('pfcap').n,50);
+ assert.equal(d.prepare("SELECT count(*) AS n FROM audit WHERE event='profile document uploaded'").get().n,priorAudit+1);
+ const keys=[...objects.keys()].filter(k=>k.startsWith('production/'));
+ assert.equal(keys.length,1);
+ const winner=keys[0].split('/').at(-1);
+ await statusLive(200,prefix+'/download?id='+winner,capPatient);
+ for(const c of [doctor,facility,patient])await statusLive(404,prefix+'/download?id='+winner,c);
+ await statusLive(200,prefix+'/delete',capPatient,{id:winner});
+ assert.equal(countOwned.get('pfcap').n,49);
+ assert.ok(!objects.has(keys[0]));
+}
+await capGrant('doctor',false);
+await capGrant('facility',false);
+for(const id of capDocs)d.prepare("DELETE FROM records WHERE kind='profile-file' AND id=?").run(id);
+assert.equal([...objects.keys()].some(k=>k.startsWith('production/')),false);
+console.log('Concurrent owner and delegated uploads cannot exceed the final document slot; losing writes are not audited as uploads and their objects are cleaned.');
