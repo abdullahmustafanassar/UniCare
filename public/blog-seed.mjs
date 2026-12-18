@@ -619,5 +619,29 @@ export const articles = [
     "image": "/blog-photos/A60.webp",
     "reviewedAt": "2026-12-17",
     "publishedAt": "2026-12-17"
+  },
+  {
+    "title": "What to bring when you ask for a second opinion",
+    "category": "Appointments",
+    "summary": "Write down the decision you want help with, ask which records to bring, and clarify who remains responsible for your care.",
+    "body": "Start with the question you want a different clinician to help answer. For example: “What are the options I’m deciding between, and what would make one a better fit for me?” Ask your current team to explain its recommendation first. Write down what’s still unclear so the next appointment can focus on it.\n\nAsk the new clinic which records it needs. It may request a referral letter, a recent report or the original images. Check how it can receive them securely and whether you need to arrange a referral or pay a separate consultation fee. For appointments in Egypt, confirm those details with the provider and, if relevant, your insurer.\n\nA second opinion doesn’t automatically transfer your care. Ask who will handle follow-up while you wait and whether waiting could affect any time-sensitive decisions. The linked King’s College Hospital guide explains the general process; its NHS referral steps are specific to the UK.",
+    "source": "https://www.kch.nhs.uk/patients-and-visitors/help-and-support/seeking-a-second-opinion/",
+    "imageAlt": "Two people face each other during a consultation, with a tablet between them.",
+    "imageSource": "https://www.pexels.com/photo/a-doctor-talking-to-a-patient-while-holding-a-tablet-4266936/",
+    "image": "/blog-photos/A61.webp",
+    "reviewedAt": "2026-12-18",
+    "publishedAt": "2026-12-18"
+  },
+  {
+    "title": "Before you leave hospital, write down who to call",
+    "category": "Appointments",
+    "summary": "Ask for a written discharge plan with the next appointment, contact numbers and any arrangements you still need to make.",
+    "body": "Before going home, ask for a written copy of your discharge plan. Check which follow-up appointments are already booked and which you need to arrange. For each one, note the date or timeframe, the clinic or department, and anything the team asks you to bring.\n\nAsk for a named contact or department for questions about the plan, plus its phone number and hours. Ask the care team which problems should prompt a call and what to do if the number isn’t staffed. If a test result is still pending, write down who will contact you, by when, and who to call if you don’t hear back.\n\nIf someone will help at home, you can ask them to review the plan with you, with your permission. Keep the contact details somewhere easy to find. The linked US Agency for Healthcare Research and Quality guide is a checklist, not a statement of what every hospital in Egypt provides. Confirm the arrangements with your own hospital.",
+    "source": "https://www.ahrq.gov/patient-safety/patients-families/engagingfamilies/strategy4/index.html",
+    "imageAlt": "A hand writes in an open notebook on a wooden desk.",
+    "imageSource": "https://www.pexels.com/photo/person-writing-on-notebook-7255300/",
+    "image": "/blog-photos/A62.webp",
+    "reviewedAt": "2026-12-18",
+    "publishedAt": "2026-12-18"
   }
 ];
