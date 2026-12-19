@@ -49,6 +49,8 @@ The original ChatGPT Sites demo receives a Cloudflare `DB` binding automatically
 
 To rotate the seeded Vercel demo administrator's password, set a new sensitive `UNICARE_ADMIN_PASSWORD` and set or increase the positive integer `UNICARE_ADMIN_PASSWORD_VERSION` in Production before redeploying. Rotation invalidates that administrator's existing sessions, not patient or doctor sessions. Changing the password without increasing the version does not rotate a previously seeded account.
 
+Preview uses no database unless both `UNICARE_PREVIEW_TURSO_DATABASE_URL` and `UNICARE_PREVIEW_TURSO_AUTH_TOKEN` are set. Configure them only for the protected review branch, using a separate, newly created Turso database and a database-scoped credential. Never clone production data or reuse its token. If production integration variables are also present in Preview, matching hostnames or tokens are rejected. Use unique fictional account credentials scoped to that Preview and keep outbound email and private storage disabled. Redeploy after any environment change; existing Preview builds are unaffected.
+
 Use `npm ci` and `npm test` for the Vercel adapter tests in addition to the existing demo checks.
 
 ### General enquiries by email

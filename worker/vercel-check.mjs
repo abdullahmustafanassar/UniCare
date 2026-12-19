@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {articles} from '../public/blog-seed.mjs';
 import {DatabaseSync} from 'node:sqlite';
-import {handle, normalizeVercelURL, migrate, rotateDemoAdmin} from '../api/unicare.mjs';
+import {handle, normalizeVercelURL, migrate, rotateDemoAdmin, previewTursoCredentials} from '../api/unicare.mjs';
 import {sqliteAdapter} from './turso.mjs';
 import worker from './index.mjs';
 
@@ -17,6 +17,28 @@ const catalog=await handle(rq('/api/unicare?__uc_path=/api/catalog'));
 const fallback=await catalog.json();assert.equal(fallback.databaseConfigured,false);assert.equal(fallback.articles.length,articles.length);assert.equal(fallback.facilities.length,10);
 assert.equal((await handle(rq('/api/unicare?__uc_path=/api/login','POST','{}',{'content-type':'application/json'}))).status,503);
 assert.equal((await handle(rq('/api/unicare?__uc_path=/api/article&id=A01'))).status,200);
+
+// Preview must never use integration credentials shared with Production.
+const genericEnv={TURSO_DATABASE_URL:'libsql://production.invalid',TURSO_AUTH_TOKEN:'production-fixture'};
+const stagingEnv={...genericEnv,UNICARE_PREVIEW_TURSO_DATABASE_URL:'libsql://staging.invalid',UNICARE_PREVIEW_TURSO_AUTH_TOKEN:'staging-fixture'};
+assert.deepEqual(previewTursoCredentials(stagingEnv),{TURSO_DATABASE_URL:'libsql://staging.invalid',TURSO_AUTH_TOKEN:'staging-fixture'});
+assert.equal(previewTursoCredentials(genericEnv),null);
+assert.equal(previewTursoCredentials({...stagingEnv,UNICARE_PREVIEW_TURSO_DATABASE_URL:'https://production.invalid'}),null);
+assert.equal(previewTursoCredentials({...stagingEnv,UNICARE_PREVIEW_TURSO_AUTH_TOKEN:genericEnv.TURSO_AUTH_TOKEN}),null);
+assert.equal(previewTursoCredentials({...stagingEnv,UNICARE_PREVIEW_TURSO_DATABASE_URL:'not-a-url'}),null);
+const originalVercelEnv=process.env.VERCEL_ENV;
+process.env.VERCEL_ENV='preview';
+Object.assign(process.env,genericEnv);
+const {handle:previewHandle}=await import('../api/unicare.mjs?test-preview-isolation');
+const previewLogin=await previewHandle(rq('/api/unicare?__uc_path=/api/login','POST','{}',{'content-type':'application/json'}));
+assert.equal(previewLogin.status,503);
+assert.match((await previewLogin.json()).error,/^Connect a Turso database/);
+assert.equal((await (await previewHandle(rq('/api/unicare?__uc_path=/api/catalog'))).json()).databaseConfigured,false);
+delete process.env.TURSO_DATABASE_URL;
+delete process.env.TURSO_AUTH_TOKEN;
+if(originalVercelEnv===undefined)delete process.env.VERCEL_ENV;else process.env.VERCEL_ENV=originalVercelEnv;
+console.log('Vercel Preview ignored shared Turso credentials; fallback and sign-in gate passed.');
+
 const connection=new DatabaseSync(':memory:');
 function execute({sql,args}){const s=connection.prepare(sql);if(/^\s*(select|pragma)/i.test(sql))return {rows:s.all(...args),rowsAffected:0};return {rows:[],rowsAffected:Number(s.run(...args).changes)};}
 const DB=sqliteAdapter({async execute(q){return execute(q)},async batch(q,mode){assert.equal(mode,'write');return q.map(execute)}});
