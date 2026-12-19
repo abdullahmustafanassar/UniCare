@@ -1,4 +1,5 @@
-/* Document pilot: isolated loopback Worker and synthetic PDFs only. No production path. */
+/* Document pilot: isolated loopback Worker. No production path. */
+import {profileUploadType} from './profile-upload-type.mjs';
 export const profileFileEnabled=(req,env)=>{
  const u=new URL(req.url);
  return env.PRODUCTION!==true&&env.PROFILE_FILES_PREVIEW===true&&!!env.PROFILE_FILES_BUCKET&&
@@ -50,12 +51,13 @@ async function pfTarget(db,actor,visit){
  if(!eligible||grant?.patient!==row.patient||grant.scope!==(actor.role==='doctor'?actor.id:row.facility)||grant.expires<=Date.now())pfFail('A permitted patient visit is required.',403);
  return row.patient;
 }
-async function pfBody(req){
+const pfMimeFileLimit=2*1024*1024,pfMimeBodyLimit=3*1024*1024;
+async function pfBody(req,limit=12000){
  // Do not rely on a caller-supplied Content-Length. The synthetic fixture fits in a bounded JSON batch.
  if(req.headers.get('content-type')?.split(';')[0]!=='application/json'||!req.body)pfFail('Choose a sample file batch.');
  const reader=req.body.getReader();let chunks=[],n=0;
  while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;
-  if(n>12000){await reader.cancel();pfFail('Sample batch is too large.',413);}
+  if(n>limit){await reader.cancel();pfFail('Sample batch is too large.',413);}
   chunks.push(value);
  }
  const bytes=new Uint8Array(n);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
@@ -64,6 +66,7 @@ async function pfBody(req){
 export async function profileFiles(req,{db,actor,env,reauth}){
  if(!profileFileEnabled(req,env))return pfJson({error:'Not found.'},404);
  const u=new URL(req.url),bucket=env.PROFILE_FILES_BUCKET,m=req.method;
+ const mimePreview=env.PROFILE_FILES_MIME_PREVIEW===true;
  if(!actor)pfFail('Sign in to manage profile documents.',401);
  if(m==='POST'&&req.headers.get('origin')!==u.origin)pfFail('Cross-site request rejected.',403);
  const note=(event,subject)=>db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').bind(crypto.randomUUID(),actor.id,event,subject,new Date().toISOString());
@@ -116,7 +119,12 @@ export async function profileFiles(req,{db,actor,env,reauth}){
   }
   if(!item)pfFail('Document unavailable.',410);
   await note('sample profile document downloaded',id).run();
-  return new Response(item.body,{headers:{...pfHeaders,'content-type':'application/pdf','content-disposition':'attachment; filename="unicare-synthetic.pdf"'}});
+  const saved=JSON.parse(row.data);
+  const mime=saved.mime??'application/pdf';
+  const downloads={'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'};
+  if(!Object.hasOwn(downloads,mime))pfFail('Document unavailable.',410);
+  const ext=downloads[mime];
+  return new Response(item.body,{headers:{...pfHeaders,'content-type':mime,'content-disposition':'attachment; filename="unicare-document.'+ext+'"'}});
  }
  if(m==='GET'&&kind==='profile-files'){
   const docs=await db.prepare("SELECT id,data FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=?" + live + pfCutoffSql + " ORDER BY json_extract(data,'$.created') DESC,id DESC LIMIT 50").bind(actor.id,pfCutoff(Date.now())).all();
@@ -133,28 +141,41 @@ export async function profileFiles(req,{db,actor,env,reauth}){
    visits=rows.results.map(r=>r.id);
   }
   const pending=await db.prepare("SELECT id FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=? AND json_extract(data,'$.deletion')='pending' ORDER BY id LIMIT 50").bind(actor.id).all();
-  return pfJson({visits,pendingDeletes:pending.results.map(r=>r.id),items:docs.results.map(r=>{const {name,category,created}=JSON.parse(r.data);return {id:r.id,name,category,created};})});
+  return pfJson({...(mimePreview?{mimePreview:true}:{}),visits,pendingDeletes:pending.results.map(r=>r.id),items:docs.results.map(r=>{const {name,category,created}=JSON.parse(r.data);return {id:r.id,name,category,created};})});
  }
  if(m!=='POST'||kind!=='profile-files')return pfJson({error:'Not found.'},404);
- const b=await pfBody(req);
+ const b=await pfBody(req,mimePreview?pfMimeBodyLimit:undefined);
  if(b.visit!==undefined&&(typeof b.visit!=='string'||!b.visit||!pfVisit.test(b.visit)))pfFail('Invalid visit reference.');
  const target=await pfTarget(db,actor,b.visit);
- if(!Array.isArray(b.files)||b.files.length<1||b.files.length>5||
-  b.files.some(f=>!f||f.data!==pfEncoded||!pfKinds.has(f.category)||(b.visit&&!['report','lab'].includes(f.category))||
-   typeof f.name!=='string'||!/^sample[-a-z0-9_]{0,35}\.pdf$/i.test(f.name)))pfFail('Only 1–5 unchanged synthetic PDFs named sample*.pdf are accepted.');
+ if(!Array.isArray(b.files)||b.files.length<1||b.files.length>(mimePreview?1:5)||
+  b.files.some(f=>!f||!pfKinds.has(f.category)||(b.visit&&!['report','lab'].includes(f.category))))pfFail('Invalid sample selection.');
+ let contents;
+ if(mimePreview){
+  const f=b.files[0];
+  if(typeof f.data!=='string'||f.data.length>4*Math.ceil(pfMimeFileLimit/3)||f.data.length%4!==0||/[^A-Za-z0-9+/=]/.test(f.data))pfFail('Invalid or oversized test file.',413);
+  let bytes;
+  try{bytes=Uint8Array.from(atob(f.data),c=>c.charCodeAt(0));}catch{pfFail('Invalid test file.');}
+  if(bytes.length>pfMimeFileLimit)pfFail('Test file is too large.',413);
+  const mime=profileUploadType(f.name,bytes);
+  if(!mime)pfFail('Choose a PDF, PNG, JPG or JPEG with a matching extension.',415);
+  contents=[{bytes,mime}];
+ }else{
+  if(b.files.some(f=>f.data!==pfEncoded||typeof f.name!=='string'||!/^sample[-a-z0-9_]{0,35}\.pdf$/i.test(f.name)))pfFail('Only 1–5 unchanged synthetic PDFs named sample*.pdf are accepted.');
+  contents=b.files.map(()=>({bytes:pfText.encode(pfFixture),mime:'application/pdf'}));
+ }
  const count=await db.prepare("SELECT count(*) AS n FROM records WHERE kind='profile-file' AND json_extract(data,'$.owner')=? AND coalesce(json_extract(data,'$.deletion'),'')<>'purged'").bind(target).first();
  if(count.n+b.files.length>50)pfFail('This test profile has reached its file limit.',409);
  const ids=b.files.map(()=>crypto.randomUUID()),attempted=[];
  try{
-  for(const id of ids){
+  for(const [i,id] of ids.entries()){
    attempted.push(id); // A failed PUT can still have written the object.
-   await bucket.put('synthetic/'+id,pfText.encode(pfFixture),{httpMetadata:{contentType:'application/pdf'}});
+   await bucket.put('synthetic/'+id,contents[i].bytes,{httpMetadata:{contentType:contents[i].mime}});
   }
   const current=await reauth();
   if(current?.id!==actor.id||current.role!==actor.role||await pfTarget(db,current,b.visit)!==target)pfFail('Upload permission is no longer available.',403);
   const now=new Date().toISOString();
   await db.batch(b.files.flatMap((f,i)=>[
-   db.prepare("INSERT INTO records VALUES ('profile-file',?,?)").bind(ids[i],JSON.stringify({owner:target,by:actor.id,name:f.name,category:f.category,created:now})),
+   db.prepare("INSERT INTO records VALUES ('profile-file',?,?)").bind(ids[i],JSON.stringify({owner:target,by:actor.id,name:f.name,category:f.category,mime:contents[i].mime,created:now})),
    note('sample profile document uploaded',ids[i])
   ]));
  }catch(e){

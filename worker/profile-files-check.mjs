@@ -222,3 +222,47 @@ assert.ok(committed);assert.ok(objects.has('synthetic/'+committed.id));
 await worker.scheduled(event,maintenance);
 assert.equal((await status(200,prefix+'/download?id='+committed.id,other)).headers.get('content-type'),'application/pdf');
 console.log('Synthetic upload rollback passed: missing PUT receipt yields retryable hidden maintenance, and lost DB receipt preserves committed files.');
+
+const cfg={...env,PROFILE_FILES_MIME_PREVIEW:true};
+await status(404,prefix,null,undefined,base,{...cfg,PRODUCTION:true,DB:null});
+await status(404,prefix,null,undefined,base,cfg,'https://preview.example.test');
+assert.equal((await(await status(200,prefix,patient,undefined,base,cfg)).json()).mimePreview,true);
+const jpg64="/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3GiiitBH/2Q==";
+const png64="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP48OEXAAWuAtsvac4rAAAAAElFTkSuQmCC";
+const one=(name,data,visit)=>({files:[{name,data,category:'report'}],...(visit?{visit}:{})});
+const seen=new Map();
+for(const [name,data,mime] of [['type-fixture.pdf',sample,'application/pdf'],['type-fixture.PNG',png64,'image/png'],['type-fixture.jpg',jpg64,'image/jpeg'],['type-fixture.jpeg',jpg64,'image/jpeg']]){
+ const b=one(name,data);
+ await status(201,prefix,patient,b,base,cfg);
+ const row=(await listed(patient)).items.find(x=>x.name===name);
+ assert.ok(row);
+ seen.set(row.id,name);
+ const resource=prefix+'/download?id='+row.id;
+ await status(404,resource,other,undefined,base,cfg);
+ const downloaded=await status(200,resource,patient,undefined,base,cfg);
+ assert.equal(downloaded.headers.get('content-type'),mime);
+ assert.equal(downloaded.headers.get('x-content-type-options'),'nosniff');
+ assert.match(downloaded.headers.get('content-disposition'),/^attachment/);
+ assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),Buffer.from(data,'base64'));
+}
+const typedDenied=one('typed-denied.jpg',png64);
+const sizeWithTyped=objects.size;
+await status(415,prefix,patient,typedDenied,base,cfg);
+await status(413,prefix,patient,one('too-large.png','A'.repeat(3*1024*1024)),base,cfg);
+assert.equal(objects.size,sizeWithTyped);
+const typedVisit=one('type-visit.png',png64,'pfvisit');
+await status(403,prefix,doctor,typedVisit,base,cfg);
+await status(200,prefix+'/grant',patient,grant,base,cfg);
+try{
+ await status(201,prefix,doctor,typedVisit,base,cfg);
+ const row=(await listed(patient)).items.find(x=>x.name==='type-visit.png');
+ assert.ok(row);
+ seen.set(row.id,row.name);
+ await status(404,prefix+'/download?id='+row.id,doctor,undefined,base,cfg);
+}finally{await status(200,prefix+'/grant',patient,{...grant,allow:false},base,cfg);}
+for(const id of seen.keys()){
+ await status(200,prefix+'/delete',patient,{id},base,cfg);
+ assert.equal(objects.has('synthetic/'+id),false);
+}
+assert.equal((await listed(patient)).items.some(x=>seen.has(x.id)),false);
+console.log('MIME-only preview accepts PDF, PNG, JPG and JPEG; verified visit authorization, private download headers and exact bytes, rejection and cleanup.');
