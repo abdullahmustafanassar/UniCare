@@ -643,5 +643,29 @@ export const articles = [
     "image": "/blog-photos/A62.webp",
     "reviewedAt": "2026-12-18",
     "publishedAt": "2026-12-18"
+  },
+  {
+    "title": "Start your appointment with the question that matters most",
+    "category": "Appointments",
+    "summary": "Choose what you most need the visit to answer and bring it up before the conversation moves on.",
+    "body": "Before a routine appointment, write your main question in one sentence. If you have several concerns, mark the one you most want help with today. You can open with: “I have two things on my list. The one I most want to talk about is how this change is affecting my work.” Start with what is true for you rather than trying to guess the cause.\n\nMention any other concerns at the beginning, even if you expect the first one to take most of the visit. That gives you and the clinician a chance to agree on what to cover. If time is short, ask what should be discussed today and whether to book another appointment for the rest.\n\nBefore you leave, note what was decided and what you still need to ask. The linked US National Institute on Aging guide offers general communication tips. It does not describe appointment lengths or clinic policies in Egypt.",
+    "source": "https://www.nia.nih.gov/health/five-ways-get-most-out-your-doctors-visit",
+    "imageAlt": "Hands write notes in a spiral notebook on a white desk.",
+    "imageSource": "https://www.pexels.com/photo/a-person-writing-on-a-notepad-6779632/",
+    "image": "/blog-photos/A63.webp",
+    "reviewedAt": "2026-12-19",
+    "publishedAt": "2026-12-19"
+  },
+  {
+    "title": "Bring the everyday aids that help you follow an appointment",
+    "category": "Appointments",
+    "summary": "Pack the glasses or hearing aids you use, and ask for a format you can use for any take-home instructions.",
+    "body": "Put the glasses or hearing aids you normally use with your appointment papers before leaving home. If you use reading glasses, bring them even if you can see well enough to get around without them. You may want to read a form or check written instructions during the visit.\n\nTell the clinician how you prefer to receive information. If you struggle to hear in the room, you can ask them to face you or write down a key point. If a handout is hard to read, ask about larger print or another format you can use. Explain what would help rather than leaving staff to guess.\n\nCheck that you can read or otherwise access the instructions before leaving. The linked University College London Hospitals checklist is from the UK and gives a useful example of what to bring. For an appointment in Egypt, follow your own clinic’s instructions and confirm what formats it can provide.",
+    "source": "https://www.uclh.nhs.uk/patients-and-visitors/outpatients/your-outpatient-appointment",
+    "imageAlt": "Eyeglasses rest on a graph-paper notebook beside a pencil.",
+    "imageSource": "https://www.pexels.com/photo/eyewear-on-notebook-1366999/",
+    "image": "/blog-photos/A64.webp",
+    "reviewedAt": "2026-12-19",
+    "publishedAt": "2026-12-19"
   }
 ];
